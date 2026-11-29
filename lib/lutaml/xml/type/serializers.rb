@@ -62,22 +62,24 @@ module Lutaml
             }
           )
 
-          # Date — ISO8601 with Z for UTC
+          # Date — ISO8601 with Z for UTC. Delegates to the resolved
+          # type class so a subclass's own self.serialize override
+          # reaches to_xml (issue #1263).
           v.register_format_type_serializer(
             :xml, Lutaml::Model::Type::Date,
             to: lambda { |inst|
               return nil unless inst.value
 
-              result = Lutaml::Model::Type::Date.serialize(inst.value)
+              result = inst.class.serialize(inst.value)
               result = result.sub(/\+00:00$/, "Z") if result.include?("+00:00")
               result
             }
           )
 
-          # TimeWithoutDate — delegates to self.class.serialize
+          # TimeWithoutDate — delegates to the resolved type class
           v.register_format_type_serializer(
             :xml, Lutaml::Model::Type::TimeWithoutDate,
-            to: ->(inst) { Lutaml::Model::Type::TimeWithoutDate.serialize(inst.value) }
+            to: ->(inst) { inst.class.serialize(inst.value) }
           )
 
           # Symbol — :symbol: format

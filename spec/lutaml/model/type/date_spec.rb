@@ -25,7 +25,10 @@ RSpec.describe Lutaml::Model::Type::Date do
     context "with DateTime object" do
       let(:value) { DateTime.new(2024, 1, 1, 12, 0, 0) }
 
-      it { is_expected.to eq(Date.new(2024, 1, 1)) }
+      it "keeps the DateTime verbatim (precision preserved)" do
+        expect(cast).to eq(value)
+        expect(cast.hour).to eq(12)
+      end
     end
 
     context "with Time object" do
@@ -58,9 +61,10 @@ RSpec.describe Lutaml::Model::Type::Date do
       end
 
       it "parses RFC 3339" do
-        expect(described_class.cast("2024-01-01T12:00:00Z")).to eq(Date.new(
-                                                                     2024, 1, 1
-                                                                   ))
+        result = described_class.cast("2024-01-01T12:00:00Z")
+        expect(result).to be_a(DateTime)
+        expect(result.hour).to eq(12)
+        expect(result.offset).to eq(Rational(0))
       end
 
       it "parses common formats" do
@@ -155,7 +159,7 @@ RSpec.describe Lutaml::Model::Type::Date do
       let(:value) { DateTime.new(2019, 9, 28, 0, 0, 0, Rational(0)) }
 
       it "serializes with +00:00 offset" do
-        expect(serialize).to eq("2019-09-28+00:00")
+        expect(serialize).to eq("2019-09-28T00:00:00+00:00")
       end
     end
 
@@ -163,7 +167,7 @@ RSpec.describe Lutaml::Model::Type::Date do
       let(:value) { DateTime.new(2019, 12, 2, 0, 0, 0, Rational(8, 24)) }
 
       it "serializes with offset" do
-        expect(serialize).to eq("2019-12-02+08:00")
+        expect(serialize).to eq("2019-12-02T00:00:00+08:00")
       end
     end
 
@@ -171,7 +175,23 @@ RSpec.describe Lutaml::Model::Type::Date do
       let(:value) { DateTime.new(2019, 12, 2, 0, 0, 0, Rational(-5, 24)) }
 
       it "serializes with offset" do
-        expect(serialize).to eq("2019-12-02-05:00")
+        expect(serialize).to eq("2019-12-02T00:00:00-05:00")
+      end
+    end
+
+    context "with time-of-day (issue #1256)" do
+      let(:value) { DateTime.parse("2018-04-15T10:30:00Z") }
+
+      it "serializes as ISO 8601 dateTime, keeping the time" do
+        expect(serialize).to eq("2018-04-15T10:30:00+00:00")
+      end
+    end
+
+    context "with fractional seconds" do
+      let(:value) { DateTime.parse("2018-04-15T10:30:00.123Z") }
+
+      it "keeps fractional precision" do
+        expect(serialize).to eq("2018-04-15T10:30:00.123+00:00")
       end
     end
 
@@ -191,7 +211,7 @@ RSpec.describe Lutaml::Model::Type::Date do
       let(:value) { DateTime.new(2019, 9, 28, 0, 0, 0, Rational(0)) }
 
       it "uses Z notation for UTC" do
-        expect(xml_value).to eq("2019-09-28Z")
+        expect(xml_value).to eq("2019-09-28T00:00:00Z")
       end
     end
 
@@ -199,7 +219,7 @@ RSpec.describe Lutaml::Model::Type::Date do
       let(:value) { DateTime.new(2019, 12, 2, 0, 0, 0, Rational(8, 24)) }
 
       it "uses offset notation" do
-        expect(xml_value).to eq("2019-12-02+08:00")
+        expect(xml_value).to eq("2019-12-02T00:00:00+08:00")
       end
     end
 
@@ -207,7 +227,15 @@ RSpec.describe Lutaml::Model::Type::Date do
       let(:value) { DateTime.new(2019, 12, 2, 0, 0, 0, Rational(-5, 24)) }
 
       it "uses offset notation" do
-        expect(xml_value).to eq("2019-12-02-05:00")
+        expect(xml_value).to eq("2019-12-02T00:00:00-05:00")
+      end
+    end
+
+    context "with time-of-day (issue #1256)" do
+      let(:value) { DateTime.parse("2010-10-10T12:21:00Z") }
+
+      it "round-trips the full instant" do
+        expect(xml_value).to eq("2010-10-10T12:21:00Z")
       end
     end
 
@@ -227,7 +255,7 @@ RSpec.describe Lutaml::Model::Type::Date do
       let(:value) { DateTime.new(2019, 9, 28, 0, 0, 0, Rational(0)) }
 
       it "uses +00:00 notation for UTC" do
-        expect(json_value).to eq("2019-09-28+00:00")
+        expect(json_value).to eq("2019-09-28T00:00:00+00:00")
       end
     end
 
@@ -235,7 +263,7 @@ RSpec.describe Lutaml::Model::Type::Date do
       let(:value) { DateTime.new(2019, 12, 2, 0, 0, 0, Rational(8, 24)) }
 
       it "uses offset notation" do
-        expect(json_value).to eq("2019-12-02+08:00")
+        expect(json_value).to eq("2019-12-02T00:00:00+08:00")
       end
     end
 
