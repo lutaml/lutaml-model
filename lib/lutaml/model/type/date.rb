@@ -15,9 +15,10 @@ module Lutaml
 
           case value
           when ::DateTime
-            # Preserve timezone by keeping as DateTime at midnight
-            ::DateTime.new(value.year, value.month, value.mday, 0, 0, 0,
-                           value.offset)
+            # Precision is the value: keep the time-of-day verbatim.
+            # Truncating here (or in serialize below) silently drops
+            # time components the consumer round-trips (issue #1256).
+            value
           when ::Time
             value.to_date
           when ::Date
@@ -26,9 +27,15 @@ module Lutaml
             str = value.to_s
             tz_match = str.match(TIMEZONE_RE)
             if tz_match
-              date = ::Date.parse(str.sub(TIMEZONE_RE, ""))
-              offset = parse_timezone(tz_match[1])
-              ::DateTime.new(date.year, date.month, date.mday, 0, 0, 0, offset)
+              if str.sub(TIMEZONE_RE, "").include?(":")
+                # Time-of-day present: DateTime.parse keeps both the
+                # time and the zone (a bare date+zone loses the zone).
+                ::DateTime.parse(str)
+              else
+                date = ::Date.parse(str.sub(TIMEZONE_RE, ""))
+                offset = parse_timezone(tz_match[1])
+                ::DateTime.new(date.year, date.month, date.mday, 0, 0, 0, offset)
+              end
             else
               ::Date.parse(str)
             end
@@ -37,16 +44,13 @@ module Lutaml
           nil
         end
 
-        # xs:date format with optional timezone
+        # xs:date for date-only values; the full ISO 8601 dateTime form
+        # when the value is a ::DateTime — cast and serialize agree, so
+        # a time carried into the type survives the round-trip.
         def self.serialize(value)
           return nil if value.nil?
 
-          case value
-          when ::DateTime
-            value.strftime("%Y-%m-%d%:z")
-          else
-            value.iso8601
-          end
+          value.is_a?(::DateTime) ? DateTime.format_datetime_iso8601(value) : value.iso8601
         end
 
         # Default XSD type for Date
