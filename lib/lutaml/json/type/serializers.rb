@@ -44,13 +44,13 @@ module Lutaml
           # Date — ISO8601 with optional timezone
           v.register_format_type_serializer(
             :json, Lutaml::Model::Type::Date,
-            to: ->(inst) { Lutaml::Model::Type::Date.serialize(inst.value) }
+            to: ->(inst) { inst.class.serialize(inst.value) }
           )
 
           # TimeWithoutDate — HH:MM:SS format
           v.register_format_type_serializer(
             :json, Lutaml::Model::Type::TimeWithoutDate,
-            to: ->(inst) { Lutaml::Model::Type::TimeWithoutDate.serialize(inst.value) }
+            to: ->(inst) { inst.class.serialize(inst.value) }
           )
 
           # Symbol — :symbol: format

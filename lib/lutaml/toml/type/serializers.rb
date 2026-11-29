@@ -43,7 +43,7 @@ module Lutaml
           # Date — ISO8601 with optional timezone
           v.register_format_type_serializer(
             :toml, Lutaml::Model::Type::Date,
-            to: ->(inst) { Lutaml::Model::Type::Date.serialize(inst.value) }
+            to: ->(inst) { inst.class.serialize(inst.value) }
           )
 
           # TimeWithoutDate — HH:MM:SS.mmm with milliseconds

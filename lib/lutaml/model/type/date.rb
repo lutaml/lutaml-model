@@ -43,7 +43,11 @@ module Lutaml
 
           case value
           when ::DateTime
-            value.strftime("%Y-%m-%d%:z")
+            if value.offset.zero?
+              value.strftime("%FT%TZ")
+            else
+              value.iso8601
+            end
           else
             value.iso8601
           end

@@ -154,24 +154,24 @@ RSpec.describe Lutaml::Model::Type::Date do
     context "with UTC timezone (DateTime)" do
       let(:value) { DateTime.new(2019, 9, 28, 0, 0, 0, Rational(0)) }
 
-      it "serializes with +00:00 offset" do
-        expect(serialize).to eq("2019-09-28+00:00")
+      it "serializes the canonical Z dateTime form (#1256)" do
+        expect(serialize).to eq("2019-09-28T00:00:00Z")
       end
     end
 
     context "with positive timezone offset (DateTime)" do
       let(:value) { DateTime.new(2019, 12, 2, 0, 0, 0, Rational(8, 24)) }
 
-      it "serializes with offset" do
-        expect(serialize).to eq("2019-12-02+08:00")
+      it "serializes the dateTime form with the offset (#1256)" do
+        expect(serialize).to eq("2019-12-02T00:00:00+08:00")
       end
     end
 
     context "with negative timezone offset (DateTime)" do
       let(:value) { DateTime.new(2019, 12, 2, 0, 0, 0, Rational(-5, 24)) }
 
-      it "serializes with offset" do
-        expect(serialize).to eq("2019-12-02-05:00")
+      it "serializes the dateTime form with the offset (#1256)" do
+        expect(serialize).to eq("2019-12-02T00:00:00-05:00")
       end
     end
 
@@ -190,8 +190,8 @@ RSpec.describe Lutaml::Model::Type::Date do
     context "with UTC DateTime" do
       let(:value) { DateTime.new(2019, 9, 28, 0, 0, 0, Rational(0)) }
 
-      it "uses Z notation for UTC" do
-        expect(xml_value).to eq("2019-09-28Z")
+      it "uses the canonical Z dateTime form (#1256)" do
+        expect(xml_value).to eq("2019-09-28T00:00:00Z")
       end
     end
 
@@ -199,7 +199,7 @@ RSpec.describe Lutaml::Model::Type::Date do
       let(:value) { DateTime.new(2019, 12, 2, 0, 0, 0, Rational(8, 24)) }
 
       it "uses offset notation" do
-        expect(xml_value).to eq("2019-12-02+08:00")
+        expect(xml_value).to eq("2019-12-02T00:00:00+08:00")
       end
     end
 
@@ -207,7 +207,7 @@ RSpec.describe Lutaml::Model::Type::Date do
       let(:value) { DateTime.new(2019, 12, 2, 0, 0, 0, Rational(-5, 24)) }
 
       it "uses offset notation" do
-        expect(xml_value).to eq("2019-12-02-05:00")
+        expect(xml_value).to eq("2019-12-02T00:00:00-05:00")
       end
     end
 
@@ -226,16 +226,16 @@ RSpec.describe Lutaml::Model::Type::Date do
     context "with UTC DateTime" do
       let(:value) { DateTime.new(2019, 9, 28, 0, 0, 0, Rational(0)) }
 
-      it "uses +00:00 notation for UTC" do
-        expect(json_value).to eq("2019-09-28+00:00")
+      it "uses the canonical Z dateTime form (#1256)" do
+        expect(json_value).to eq("2019-09-28T00:00:00Z")
       end
     end
 
     context "with positive offset DateTime" do
       let(:value) { DateTime.new(2019, 12, 2, 0, 0, 0, Rational(8, 24)) }
 
-      it "uses offset notation" do
-        expect(json_value).to eq("2019-12-02+08:00")
+      it "uses the dateTime form with the offset (#1256)" do
+        expect(json_value).to eq("2019-12-02T00:00:00+08:00")
       end
     end
 

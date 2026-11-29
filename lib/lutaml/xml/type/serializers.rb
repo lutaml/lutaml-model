@@ -68,7 +68,7 @@ module Lutaml
             to: lambda { |inst|
               return nil unless inst.value
 
-              result = Lutaml::Model::Type::Date.serialize(inst.value)
+              result = inst.class.serialize(inst.value)
               result = result.sub(/\+00:00$/, "Z") if result.include?("+00:00")
               result
             }
@@ -77,7 +77,7 @@ module Lutaml
           # TimeWithoutDate — delegates to self.class.serialize
           v.register_format_type_serializer(
             :xml, Lutaml::Model::Type::TimeWithoutDate,
-            to: ->(inst) { Lutaml::Model::Type::TimeWithoutDate.serialize(inst.value) }
+            to: ->(inst) { inst.class.serialize(inst.value) }
           )
 
           # Symbol — :symbol: format
