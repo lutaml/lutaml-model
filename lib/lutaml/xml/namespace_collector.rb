@@ -252,6 +252,41 @@ module Lutaml
           Lutaml::Model::Register.resolve_for_child(mapper_class, @register)
       end
 
+      # Child-presence signature of an instance: which mapped elements
+      # carry values, recursively (depth-capped). Members with equal
+      # signatures serialize through identical subtree shapes, so their
+      # namespace needs may be merged once (#1268: namespace needs are
+      # value-dependent, not class-dependent).
+      def presence_signature(item, mapping, depth = 6)
+        return :unshaped unless item.is_a?(::Lutaml::Model::Serialize) &&
+          mapping.is_a?(Lutaml::Xml::Mapping) && depth.positive?
+
+        sig = {}
+        attributes = item.class.attributes
+        mapping.elements.each do |rule|
+          next unless attributes.key?(rule.to)
+
+          value = item.public_send(rule.to)
+          value = value.collection if value.is_a?(Lutaml::Model::Collection)
+          if value.nil? || (value.is_a?(Array) && value.empty?) ||
+              ::Lutaml::Model::Utils.uninitialized?(value)
+            sig[rule.to] = :absent
+            next
+          end
+          child_type = attributes[rule.to]&.type(effective_register_for(item.class))
+          if child_type.is_a?(Class) && child_type < Lutaml::Model::Serialize
+            child_mapping = child_type.mappings_for(:xml)
+            members = value.is_a?(Array) ? value : [value]
+            sig[rule.to] = members.map do |member|
+              presence_signature(member, child_mapping, depth - 1)
+            end
+          else
+            sig[rule.to] = :value
+          end
+        end
+        sig
+      end
+
       # Internal collection method
       #
       # @param element [Object] the model instance (can be nil for type analysis)
@@ -437,15 +472,20 @@ module Lutaml
               # output. Merge-once is equivalent to merge-N: every read
               # path of the merged needs is any?/set-based.
               merged_needs = NamespaceNeeds.new
-              seen_classes = nil
+              seen_signatures = nil
               instances.each do |item|
-                item_class = item.class
-                if seen_classes
-                  next if seen_classes[item_class]
+                # Merge-once across structurally identical members only:
+                # namespace needs are value-dependent (an optional child
+                # model may carry its own namespace in one member and be
+                # absent in the next), so the memo key is the member's
+                # child-presence signature, not its class (#1268).
+                signature = presence_signature(item, child_mapping)
+                if seen_signatures
+                  next if seen_signatures[signature]
                 else
-                  seen_classes = {}
+                  seen_signatures = {}
                 end
-                seen_classes[item_class] = true
+                seen_signatures[signature] = true
                 item_ns_prefix = if item.is_a?(::Lutaml::Model::Serialize)
                                    item.xml_namespace_prefix
                                  end
