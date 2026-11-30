@@ -8,46 +8,12 @@ require "rantly"
 require "rantly/rspec_extensions"
 require "rantly/shrinks"
 require "lutaml/lml/format"
+require_relative "../../support/lml_property_support"
 
-# Constants shared by the generative laws (TODO.next/sota/properties.md).
-# Seeded and reproducible: the seed is printed before every property run,
-# and Rantly shrinks the generated tuple on failure. PR runs use a
-# reduced count and depth; the nightly workflow raises both through
-# LML_PROPERTY_COUNT / LML_PROPERTY_DEPTH and supplies a fresh seed.
-module PropertyLawsSupport
-  SEED = Integer(ENV.fetch("LML_PROPERTY_SEED", "20261020"))
-  COUNT = Integer(ENV.fetch("LML_PROPERTY_COUNT", "40"))
-  DEPTH = Integer(ENV.fetch("LML_PROPERTY_DEPTH", "2"))
-
-  TYPES = {
-    string: :string, integer: :integer, float: :float, boolean: :boolean
-  }.freeze
-
-  # Values that a bare-word emission would read back as something other
-  # than a string (or not read at all).
-  EDGE_STRINGS = [
-    "", "null", "true", "false", "01", "1.50", "2dCi9o", "0x10",
-    "with space", "a-b", 'quote"x', "back\\slash", "  padded  ",
-    "line\nbreak", "tab\there", "üñï", "🎨", "12", "-3"
-  ].freeze
-
-  STRING_GEN = proc do
-    case choose(:print, :ascii, :edge)
-    when :print then string(:print)
-    when :ascii then string(:ascii)
-    else choose(*EDGE_STRINGS)
-    end
-  end
-
-  # The document-model comparison defined with TODO.canon/5.
-  DEFAULT_VALUES = {
-    "visibility" => "public", "literal" => false, "is_derived" => false,
-    "is_static" => false, "is_read_only" => false, "is_abstract" => false,
-    "direction" => "in"
-  }.freeze
-end
 
 RSpec.describe "LML round-trip properties" do
+  include LmlDocumentGenerator
+
   def report_seed
     warn "LML property seed: #{PropertyLawsSupport::SEED}"
   end
