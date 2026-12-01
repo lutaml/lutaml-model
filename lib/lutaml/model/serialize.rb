@@ -6,6 +6,7 @@ module Lutaml
       # Autoload subdirectory modules
       autoload :Initialization, "#{__dir__}/serialize/initialization"
       autoload :AttributeDefinition, "#{__dir__}/serialize/attribute_definition"
+      autoload :Annotations, "#{__dir__}/serialize/annotations"
       autoload :DeserializationContext,
                "#{__dir__}/serialize/deserialization_context"
       autoload :EnumHandling, "#{__dir__}/serialize/enum_handling"
@@ -61,6 +62,7 @@ module Lutaml
         include Lutaml::Model::Liquefiable::ClassMethods
         include Serialize::Initialization
         include Serialize::AttributeDefinition
+        include Serialize::Annotations
         include Serialize::EnumHandling
         include Serialize::ModelImport
         include Serialize::FormatConversion
