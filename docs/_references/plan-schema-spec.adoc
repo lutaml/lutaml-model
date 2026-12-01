@@ -73,6 +73,45 @@ compatibility contract for the whole seam:
   not transitional — it is also the correctness reference the engine
   is conformance-tested against.
 
+== Drop-in contract for existing user gems
+
+The endgame is a **drop-in**: every existing downstream gem —
+relaton, glossarist, metanorma, unitsml, the whole dependent matrix —
+receives the Rust benefits with **zero changes on their side**: no
+gemspec additions, no Gemfile edits, no configuration, no API
+migration, no version-line changes (the `~> 0.8` floors continue).
+Five contract lines make that true:
+
+1. *Distribution*: lutaml-model-rs ships as precompiled platform
+   gems across the supported matrix (the leptris distribution
+   model), and lutaml-model-rb declares it as a gemspec dependency —
+   installing lutaml-model installs the engine. Checksum manifests
+   are complete for every platform (the frozen-install CHECKSUMS
+   lesson from the metanorma-docker builds). Today the native
+   engines arrive by optional probe (`Utils.safe_load`) — only
+   bundles that happen to carry them benefit; that pattern is the
+   transition state, not the endgame.
+2. *Activation*: zero-config and default-on. Presence plus the
+   capability floor plus the per-lane plan-compatibility probe decide
+   engine-vs-fallback automatically. No environment variables, no
+   `Config` calls required by user gems (the yeptris env-var removal
+   is the precedent — lane selection is centralized, never keyed on
+   the environment).
+3. *Failure containment*: an engine abort falls back per-parse to the
+   Ruby path with a warning — the #1243 native-emission abort
+   precedent — with a strict escape hatch for debugging only. A
+   broken engine can never break a user gem; worst case is the Ruby
+   path.
+4. *Equivalence*: byte parity between lanes is a **release gate**.
+   The dependent-tests matrix gains an engine-on/engine-off A/B leg
+   running the downstream gems' suites; identical outputs (the
+   leptris byte-parity precedent for the dump lane). Lane parity is
+   verified per release against the real dependent corpora, not
+   asserted.
+5. *Version surfaces*: user gems never change. Plan-format versions,
+   engine floors, and coverage growth evolve entirely inside the
+   lutaml-model-rb ↔ lutaml-model-rs pair.
+
 == Plan wire schema
 
 === Envelope
