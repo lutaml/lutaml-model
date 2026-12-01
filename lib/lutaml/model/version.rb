@@ -2,6 +2,6 @@
 
 module Lutaml
   module Model
-    VERSION = "0.8.195"
+    VERSION = "0.8.196"
   end
 end
