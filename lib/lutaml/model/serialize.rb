@@ -259,50 +259,28 @@ module Lutaml
         @using_default[attribute_name] = true
       end
 
-      # The constructor-defaulted mutable-object registry (#1272).
+      # The constructor-defaulted mutable-object backlink (#1272).
       #
       # When `.new` seeds an attribute with a MUTABLE default (a nested
-      # Serialize model or a Hash), in-place mutation through the
-      # reader-returned object fires on THAT object - never on the
-      # owner - so the owner's using_default? mark survives and the
-      # entire attribute is silently dropped at serialization. The
-      # seed registers each mutable default under its owner here; the
-      # single mutation entry point (record_mutation) cascades the
-      # owner's mark clear up the chain.
-      DEFAULT_OBJECT_OWNERS = ::ObjectSpace::WeakMap.new
+      # Serialize model or a TrackingDefaultHash), in-place mutation
+      # through the reader-returned object fires on THAT object -
+      # never on the owner - so the owner's using_default? mark
+      # survives and the entire attribute is silently dropped at
+      # serialization. The seed stamps the backlink on the default
+      # object itself (nil on every untouched instance); the single
+      # mutation entry point (record_mutation) walks it up the chain.
+      attr_accessor :__lutaml_default_owner__,
+                    :__lutaml_default_attribute_name__
 
-      # Registration counter - the read gate. WeakMap has no empty?,
-      # so the size is tracked here: parse-dominated workloads (no
-      # constructed defaults) keep it at zero and pay nothing.
-      @default_object_owner_count = 0
-
-      class << self
-        attr_reader :default_object_owner_count
-
-        def register_default_object_owner(object, owner, attribute_name)
-          DEFAULT_OBJECT_OWNERS[object] = [owner, attribute_name]
-          @default_object_owner_count = DEFAULT_OBJECT_OWNERS.size
-        end
-
-        def default_object_owner_of(object)
-          return nil if @default_object_owner_count.zero?
-
-          DEFAULT_OBJECT_OWNERS[object]
-        end
-      end
-
-      # Cascade the using-default mark clear from `object` up through
-      # its registered default-object owners. A deep mutation
-      # (grandchild through child) must surface at the root: every
-      # registered hop clears its owner's mark for the attribute the
-      # object was seeded under. A seen-set guards cycles (default
-      # lambdas can reference models that carry the same default).
-      def self.clear_default_marks_for(object)
+      # Walk the backlink chain clear of using-default marks: each hop
+      # clears its owner's mark for the attribute the object was
+      # seeded under. A seen set guards cycles (default lambdas can
+      # reference models that carry the same default).
+      def propagate_default_mutation!
         seen = nil
-        current = object
-        while (registration = default_object_owner_of(current))
-          owner, attribute_name = registration
-          owner.value_set_for(attribute_name)
+        current = self
+        while (owner = current.__lutaml_default_owner__)
+          owner.value_set_for(current.__lutaml_default_attribute_name__)
           (seen ||= []) << current
           current = owner
           break if seen.include?(current)
@@ -506,8 +484,10 @@ module Lutaml
         # interned once per class.
         public_send(self.class.instantiate_writers(lutaml_register)[name], value)
         using_default_for(name) if default
-        Serialize.register_default_object_owner(value, self, name) if
-          default && value.is_a?(Serialize)
+        if default && value.is_a?(Serialize)
+          value.__lutaml_default_owner__ = self
+          value.__lutaml_default_attribute_name__ = name
+        end
       end
 
       # A binary String from a non-text type holds bytes, not text:
