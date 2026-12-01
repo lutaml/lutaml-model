@@ -667,10 +667,27 @@ module Lutaml
               value = if Lutaml::Model::Utils.uninitialized?(default)
                         nil
                       else
-                        attr.cast_value(default, register_id)
+                        casted = attr.cast_value(default, register_id)
+                        case casted
+                        when Serialize::TrackingDefaultHash
+                          casted
+                        when ::Hash
+                          Serialize::TrackingDefaultHash.for(
+                            casted, instance, name
+                          )
+                        else
+                          casted
+                        end
                       end
               instance.public_send(writers[name], value)
               instance.using_default_for(name)
+              # A mutable default handed to the consumer is mutated
+              # through its own object (#1272) - the owner's mark never
+              # sees it. Register the wiring so the mutation entry
+              # point (record_mutation) can clear the owner's mark;
+              # Hash defaults carry the tracking wrapper above.
+              Serialize.register_default_object_owner(value, instance, name) if
+                value.is_a?(Serialize)
             end
           end
           reserved = (attrs.key?(:lutaml_register) ? 1 : 0) +
