@@ -686,8 +686,10 @@ module Lutaml
               # sees it. Register the wiring so the mutation entry
               # point (record_mutation) can clear the owner's mark;
               # Hash defaults carry the tracking wrapper above.
-              Serialize.register_default_object_owner(value, instance, name) if
-                value.is_a?(Serialize)
+              if value.is_a?(Serialize)
+                value.__lutaml_default_owner__ = instance
+                value.__lutaml_default_attribute_name__ = name
+              end
             end
           end
           reserved = (attrs.key?(:lutaml_register) ? 1 : 0) +

@@ -33,6 +33,7 @@ module Lutaml
           __lutaml_default_owner__&.value_set_for(
             __lutaml_default_attribute_name__,
           )
+          __lutaml_default_owner__&.propagate_default_mutation!
           value
         end
 
@@ -43,6 +44,7 @@ module Lutaml
           __lutaml_default_owner__&.value_set_for(
             __lutaml_default_attribute_name__,
           )
+          __lutaml_default_owner__&.propagate_default_mutation!
           self
         end
 
@@ -53,6 +55,7 @@ module Lutaml
           __lutaml_default_owner__&.value_set_for(
             __lutaml_default_attribute_name__,
           )
+          __lutaml_default_owner__&.propagate_default_mutation!
           self
         end
       end
