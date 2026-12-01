@@ -142,11 +142,10 @@ shapes that are not ops-expressible — are **refusal gates**
 
 Present-key detection uses the absent-vs-nil distinction the compiled
 walk makes (`fetch` with a sentinel; present-nil values read as nil).
-Absent rows carry the rule forward for default application. **Open
-decision** (<<open>>): defaults apply engine-side (plan carries the
-default value + application kind) or the absent set is returned to
-Ruby for the interpretive default path. The former is faster; the
-latter is smaller to build first.
+Absent rows carry the rule forward for default application.
+Resolution (<<open>>): the absent set returns to Ruby for the
+interpretive default path first; engine-side default application
+lands as a coverage card carrying defaults in the plan.
 
 === Emission (Ruby → engine)
 
