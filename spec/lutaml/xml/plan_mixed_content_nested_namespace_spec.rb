@@ -64,9 +64,9 @@ RSpec.describe "nested model namespace declarations on the plan serialization pa
 
   let(:xml) do
     '<root xmlns="http://example.com/outer">' \
-      '<symbol>mm</symbol>' \
+      "<symbol>mm</symbol>" \
       '<symbol><math xmlns="http://example.com/inner">' \
-      '<mi>mm</mi></math></symbol>' \
+      "<mi>mm</mi></math></symbol>" \
       "</root>"
   end
 
