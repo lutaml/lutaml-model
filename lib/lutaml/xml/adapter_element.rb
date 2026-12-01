@@ -88,7 +88,11 @@ module Lutaml
       end
 
       def to_xml(_builder = nil)
-        @moxml_node.to_xml(declaration: false, expand_empty: false)
+        # Verbatim raw capture (#223): the markup must come back byte-for-byte,
+        # so serialization opts out of the context's default indent — a
+        # formatted emission would compound onto the source's own
+        # whitespace-only text nodes and corrupt the captured subtree.
+        @moxml_node.to_xml(declaration: false, expand_empty: false, indent: 0)
       end
 
       def build_xml(builder = nil)
