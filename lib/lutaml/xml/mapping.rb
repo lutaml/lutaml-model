@@ -896,6 +896,21 @@ module Lutaml
         @all_attributes_rule = AllAttributesMapping.new(to, matching)
       end
 
+      # Declare the six XML Schema Versioning conditional-inclusion
+      # attributes on this mapping (XSD 1.1 §4.2, lutaml-model#1281).
+      # The model carries the vc_* attributes and the *_from/*_to
+      # handlers via VcConditionalAttributes; this only wires the
+      # spellings, so any component model opts in with one line.
+      def map_vc_attributes
+        vc = Lutaml::Xml::Schema::Xsd::VcConditionalAttributes
+        vc::VC_ATTRIBUTES.each do |attr|
+          spelling = vc::VC_SPELLINGS[attr]
+          map_attribute spelling, to: attr,
+                                  with: { from: :"#{attr}_from",
+                                          to: :"#{attr}_to" }
+        end
+      end
+
       def sequence(&block)
         @element_sequence << ::Lutaml::Model::Sequence.new(self,
                                                            format: :xml).tap do |s|

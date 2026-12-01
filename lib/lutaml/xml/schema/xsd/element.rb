@@ -5,6 +5,8 @@ module Lutaml
     module Schema
       module Xsd
         class Element < Base
+          include VcConditionalAttributes
+
           attribute :id, :string
           attribute :ref, :string
           attribute :name, :string
@@ -49,6 +51,7 @@ module Lutaml
             map_attribute :substitutionGroup, to: :substitution_group
             map_element :complexType, to: :complex_type
             map_element :simpleType, to: :simple_type
+            map_vc_attributes
             map_element :annotation, to: :annotation
             map_element :keyref, to: :keyref
             map_element :unique, to: :unique

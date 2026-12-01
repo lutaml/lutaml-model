@@ -5,6 +5,8 @@ module Lutaml
     module Schema
       module Xsd
         class Attribute < Base
+          include VcConditionalAttributes
+
           attribute :id, :string
           attribute :use, :string, values: %w[required prohibited optional], default: -> {
             "optional"
@@ -30,6 +32,7 @@ module Lutaml
             map_attribute :type, to: :type
             map_attribute :form, to: :form
             map_attribute :fixed, to: :fixed
+            map_vc_attributes
             map_attribute :default, to: :default
             map_element :annotation, to: :annotation
             map_element :simpleType, to: :simple_type
