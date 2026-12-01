@@ -232,19 +232,31 @@ the plan gates above — the plan's gate list is the superset the
 engine's coverage grows against.
 
 [[open]]
-== Open decisions (owner/card-owner calls)
+== Resolutions (decided, with rationale)
 
-1. *Defaults placement*: engine-side default application (plan carries
-   defaults) vs Ruby-side absent-row handling first. Recommendation:
-   Ruby-side first, engine-side as a coverage card.
-2. *Custom type bindings*: accept the `Materialization`
-   `type_bindings` pattern for custom `Type::Value` subclasses at
-   plan level, or refuse them permanently. Recommendation: bindings,
-   mirroring #1033's import direction.
-3. *KV emission ops*: whether KV emission gets its own ops stream
-   (like the XML native lane) or plans only cover hydration initially.
-   Recommendation: hydration first — it is the measured 61%.
-4. *Engine consolidation*: leptris/yeptris already support Rust;
-   whether the lutaml-model-rs engine consolidates their lanes behind
-   the same seam or coexists is an owner call. The seam pattern is
-   identical either way.
+1. *Defaults placement*: Ruby-side absent-row handling first
+   (defaults apply through the interpretive absent path exactly as
+   `kv_group_build` does today); engine-side default application
+   lands as a coverage card carrying defaults in the plan.
+   Rationale: the fallback is the correctness reference — shipping
+   hydration before default relocation keeps the engine the strict
+   subset; the measured win (the 61%) is in present-key casting,
+   which this sequencing captures in full.
+2. *Custom type bindings*: accepted. Custom `Type::Value` subclasses
+   ride the `Materialization` `type_bindings` pattern at plan level;
+   unbound subclasses refuse to the fallback. Rationale: refusing
+   them permanently would wall custom types off from the engine
+   forever, and #1033's import direction already established the
+   bindings pattern — mirroring it costs nothing and composes.
+3. *KV emission ops*: hydration first. The plan schema covers
+   hydration initially; KV emission ops are a follow-up card only if
+   the measured emission profile justifies them. Rationale: the 61%
+   is on hydration (`from_*`); KV emission has no equivalent
+   measurement yet — build against evidence, not symmetry.
+4. *Engine consolidation*: coexistence behind the same seam.
+   leptris and yeptris already support Rust and keep their shipping
+   lanes; lutaml-model-rs grows its lanes and consolidation happens
+   organically per lane as it matures. Rationale: the seam pattern
+   (capability floor, gating, fallback) is lane-local by design, so
+   consolidation needs no up-front decision — each lane flips when
+   its native execution is conformance-green.
