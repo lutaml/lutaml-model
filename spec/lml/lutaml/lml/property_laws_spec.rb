@@ -10,7 +10,6 @@ require "rantly/shrinks"
 require "lutaml/lml/format"
 require_relative "../../support/lml_property_support"
 
-
 RSpec.describe "LML round-trip properties" do
   include LmlDocumentGenerator
 
