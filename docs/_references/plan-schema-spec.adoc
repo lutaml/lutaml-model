@@ -264,10 +264,18 @@ plan: a coverage card ships with its gate changes and the floor bump.
 The plan compiler consumes the portable declaration form and emits the
 plan; the compilation is deterministic and version-locked to the
 portable form (the #1033 contract discipline: rebakes are deliberate
-and changelog-named). The portable form's refusal list (custom
-methods, delegates, unions, keyed/root mappings) is a strict subset of
-the plan gates above — the plan's gate list is the superset the
-engine's coverage grows against.
+and changelog-named). The two coverage sets are aligned but NOT
+identical, and neither contains the other: the portable form's
+refusals (custom methods, delegates, unions, keyed/root mappings)
+overlap the plan gates, and the portable form also ACCEPTS shapes the
+plan refuses — discriminator (`when_attribute`) rules are portable
+expression but plan-refused — so shapes portable accepts may still
+ride the Ruby fallback. Equally, the plan accepts child-map
+collections whose exact VALUE spelling the portable value-writer
+refuses; that is a value-layer refusal and does not constrain plans,
+which the engine consumes directly. The engine's coverage grows
+toward the portable form's full expressiveness, card by card, with
+the gates table as the ledger.
 
 [[open]]
 == Resolutions (decided, with rationale)
