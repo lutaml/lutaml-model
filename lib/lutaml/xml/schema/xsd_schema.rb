@@ -693,6 +693,8 @@ skip_unmapped: false)
           emit_facet(xml, :length, facets[:length])
           emit_facet(xml, :minLength, facets[:min_length])
           emit_facet(xml, :maxLength, facets[:max_length])
+          emit_facet(xml, :minScale, facets[:min_scale])
+          emit_facet(xml, :maxScale, facets[:max_scale])
           Array(facets[:enumeration]).each do |value|
             emit_facet(xml, :enumeration, lexical_value(type, value))
           end
