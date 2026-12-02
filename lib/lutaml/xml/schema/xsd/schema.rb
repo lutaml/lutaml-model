@@ -294,6 +294,33 @@ module Lutaml
           alias attributes attribute
           alias groups group
 
+          def apply_overrides!(seen = nil)
+            seen ||= {}.compare_by_identity
+            return self if seen[self]
+
+            seen[self] = true
+            Array(override).each do |entry|
+              next unless entry.is_a?(Override) && entry.schema_path
+              next if self.class.in_progress?(entry.schema_path)
+
+              self.class.add_in_progress(entry.schema_path)
+              referenced = insert_in_processed_schemas(entry)
+              self.class.remove_in_progress(entry.schema_path)
+              next unless referenced
+
+              applied = Lutaml::Model::Utils.deep_dup(referenced)
+              entry.apply_to!(applied)
+              override(applied)
+              applied.apply_overrides!(seen)
+            end
+            %i[include import].each do |kind|
+              Array(public_send(kind)).each do |nested|
+                nested.apply_overrides!(seen) if nested.is_a?(Schema)
+              end
+            end
+            self
+          end
+
           private
 
           def namespace_prefix_for(element, namespace_uri)
@@ -311,6 +338,15 @@ module Lutaml
             namespaces.uniq
           end
 
+          # XSD 1.1 s4.2.4 override application (the assembly pass): each
+          # override resolves its referenced document through the same
+          # location machinery includes use, replaces the same-named
+          # components on a COPY (the processed-schemas memo shares
+          # originals across references; an override is local to this
+          # reference), and appends the applied document to the override
+          # collection so the schema walk reaches it in place of the raw
+          # document. Runs after the tree is parsed (the override's
+          # children are populated), before root assignment.
           def setup_import_and_include(klass, model, schema, args = {})
             instance = init_instance_of(klass, schema.attributes || {}, args)
             annotation_object(instance, schema)
