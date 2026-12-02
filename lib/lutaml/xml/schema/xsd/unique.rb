@@ -7,6 +7,7 @@ module Lutaml
         class Unique < Base
           attribute :id, :string
           attribute :name, :string
+          attribute :ref, :string
           attribute :selector, :selector
           attribute :annotation, :annotation
           attribute :field, :field, collection: true, initialize_empty: true
@@ -18,6 +19,7 @@ module Lutaml
 
             map_attribute :id, to: :id
             map_attribute :name, to: :name
+            map_attribute :ref, to: :ref
             map_element :annotation, to: :annotation
             map_element :selector, to: :selector
             map_element :field, to: :field
