@@ -41,6 +41,8 @@ module Lutaml
                                                   initialize_empty: true
           attribute :attribute_group, :attribute_group, collection: true,
                                                         initialize_empty: true
+          attribute :override, :override, collection: true,
+                                          initialize_empty: true
           attribute :unique, :unique, collection: true,
                                       initialize_empty: true
           attribute :key, :key, collection: true,
@@ -62,6 +64,7 @@ module Lutaml
             map_element :simpleType, to: :simple_type
             map_element :complexType, to: :complex_type
             map_element :attributeGroup, to: :attribute_group
+            map_element :override, to: :override
             map_element :unique, to: :unique
             map_element :key, to: :key
             map_element :keyref, to: :keyref

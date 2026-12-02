@@ -47,14 +47,14 @@ RSpec.describe "identity constraints by reference" do
 
   it "round-trips the ref spelling through to_xml" do
     out = root.to_xml
-    expect(out).to include(%q{<xs:unique ref="s:unique-clause"/>})
-    expect(out).to include(%q{<xs:key ref="s:key-clause"/>})
+    expect(out).to include('<xs:unique ref="s:unique-clause"/>')
+    expect(out).to include('<xs:key ref="s:key-clause"/>')
   end
 
   it "keeps the named top-level constraint definitions intact" do
     out = root.to_xml
-    expect(out).to include(%q{<xs:unique name="unique-clause">})
-    expect(out).to include(%q{<xs:key name="key-clause">})
-    expect(out).to include(%q{<xs:keyref name="kr" refer="s:key-clause">})
+    expect(out).to include('<xs:unique name="unique-clause">')
+    expect(out).to include('<xs:key name="key-clause">')
+    expect(out).to include('<xs:keyref name="kr" refer="s:key-clause">')
   end
 end
