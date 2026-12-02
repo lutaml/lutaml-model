@@ -39,7 +39,6 @@ RSpec.describe "xs:override application in the assembly" do
 
   after do
     FileUtils.rm_rf(dir)
-    Object.send(:remove_const, :OverrideAssemblySpec) if defined?(OverrideAssemblySpec)
   end
 
   def assembled
