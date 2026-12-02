@@ -39,7 +39,7 @@ RSpec.describe "xs:all wildcard members" do
 
   it "round-trips the wildcard member through to_xml" do
     out = root.to_xml
-    expect(out).to include(%q{<xs:any processContents="skip" minOccurs="0" maxOccurs="unbounded"/>})
-    expect(out).to include(%q{<xs:element ref="a" minOccurs="0"/>})
+    expect(out).to include('<xs:any processContents="skip" minOccurs="0" maxOccurs="unbounded"/>')
+    expect(out).to include('<xs:element ref="a" minOccurs="0"/>')
   end
 end
