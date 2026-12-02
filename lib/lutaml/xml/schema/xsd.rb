@@ -34,7 +34,7 @@ module Lutaml
           Element Enumeration ExtensionComplexContent ExtensionSimpleContent
           Field FractionDigits Glob Group Import Include Key Keyref Length List
           MaxExclusive MaxInclusive MaxLength MaxScale MinExclusive MinInclusive
-          MinLength MinScale Notation OpenContent Pattern Redefine
+          MinLength MinScale Notation OpenContent Override Pattern Redefine
           RestrictionComplexContent RestrictionSimpleContent
           RestrictionSimpleType Schema SchemaPath Selector Sequence SimpleContent
           SimpleType TotalDigits Union Unique WhiteSpace
@@ -102,6 +102,7 @@ module Lutaml
         autoload :Notation, "#{__dir__}/xsd/notation"
         autoload :Pattern, "#{__dir__}/xsd/pattern"
         autoload :Redefine, "#{__dir__}/xsd/redefine"
+        autoload :Override, "#{__dir__}/xsd/override"
         autoload :RestrictionComplexContent,
                  "#{__dir__}/xsd/restriction_complex_content"
         autoload :RestrictionSimpleContent,
