@@ -10,6 +10,7 @@ module Lutaml
           attribute :min_occurs, :string
           attribute :annotation, :annotation
           attribute :element, :element, collection: true, initialize_empty: true
+          attribute :any, :any, collection: true, initialize_empty: true
 
           xml do
             element "all"
@@ -21,6 +22,7 @@ module Lutaml
             map_attribute :minOccurs, to: :min_occurs
             map_element :annotation, to: :annotation
             map_element :element, to: :element
+            map_element :any, to: :any
           end
 
           Lutaml::Xml::Schema::Xsd.register_model(self, :all)
