@@ -165,7 +165,9 @@ module Lutaml
           Schema.reset_processed_schemas unless nested_schema
 
           Glob.with_location(location) do
-            Schema.from_xml(xsd, register: register).assign_root!
+            Schema.from_xml(xsd, register: register)
+              .apply_overrides!
+              .assign_root!
           end
         end
       end
