@@ -1099,12 +1099,27 @@ child_mappings, options)
       # class (the compiled rule carries the type, not the
       # attribute).
       def polymorphic_list_for(rule)
+        polymorphic_attribute_for(rule)&.options&.[](:polymorphic)
+      end
+
+      # Whether the attribute's list admits this Array of members on a
+      # singular attribute: each item then takes its own lane — scalars the
+      # scalar lane, model instances the nested one (#1292).
+      def polymorphic_member_array?(rule, value)
+        !union_rule?(rule) && polymorphic_attribute_for(rule)
+          &.polymorphic_member_array?(value)
+      end
+
+      def polymorphic_attribute_for(rule)
         klass = model_class
         return unless klass.is_a?(Class) &&
           klass.include?(Lutaml::Model::Serialize)
 
-        attribute = klass.attributes[rule.attribute_name.to_sym]
-        attribute&.options&.[](:polymorphic)
+        klass.attributes[rule.attribute_name.to_sym]
+      end
+
+      def union_rule?(rule)
+        Lutaml::Model::Type::Union.rule?(rule)
       end
 
       def coerce_accepted_nested_value(value, declared_class)
@@ -1128,6 +1143,13 @@ child_mappings, options)
       # @return [Object] The value (could be Hash, primitive, or KeyValueElement)
       def create_value_for_item(rule, value, options)
         return nil if value.nil?
+
+        # A singular attribute whose polymorphic list admits an Array of
+        # members serializes item by item: the scalar members ride the
+        # scalar lane below, the model instances the nested one (#1292).
+        if polymorphic_member_array?(rule, value)
+          return value.map { |item| create_value_for_item(rule, item, options) }
+        end
 
         # Union: dispatch on the value's own class (stateless, like polymorphism).
         # A model member serializes via its class; a scalar member emits as-is.

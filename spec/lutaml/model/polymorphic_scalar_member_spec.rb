@@ -76,4 +76,38 @@ RSpec.describe "polymorphic scalar members under a Serializable base" do
     expect(PolyStrictHolder.new(content: PolyModelMember.new(x: "v")).to_json)
       .to eq('{"content":{"x":"v"}}')
   end
+
+  # The list is the attribute's contract at every boundary: validation
+  # agrees with the serializer, a mixed member array rides item by item,
+  # and an entry that can never match fails the declaration.
+  describe "the list as the attribute's contract" do
+    it "validates the members the serializer admits" do
+      expect(PolyTextElement.new(content: "plain").validate).to eq([])
+      expect(PolyTextElement.new(content: ["a"]).validate).to eq([])
+      expect(PolyTextElement.new(content: ["a", PolyModelMember.new(x: "v")]).validate).to eq([])
+      expect(PolyStrictHolder.new(content: PolyModelMember.new(x: "v")).validate).to eq([])
+    end
+
+    it "still reports a scalar under a model-only list" do
+      errors = PolyStrictHolder.new(content: "plain").validate
+      expect(errors.first).to be_a(Lutaml::Model::PolymorphicError)
+    end
+
+    it "serializes and deserializes a mixed member array item by item" do
+      json = PolyTextElement.new(content: ["a", PolyTextElement.new(content: "b")]).to_json
+
+      expect(JSON.parse(json)).to eq("content" => ["a", { "content" => "b" }])
+      back = PolyTextElement.from_json(json).content
+      expect(back.first).to eq("a")
+      expect(back.last).to be_a(Lutaml::Model::Serializable)
+    end
+
+    it "raises at class definition for an entry that names no type" do
+      expect do
+        Class.new(Lutaml::Model::Serializable) do
+          attribute :content, Lutaml::Model::Serializable, polymorphic: [:frobnicate]
+        end
+      end.to raise_error(ArgumentError, /polymorphic entry :frobnicate is not a type/)
+    end
+  end
 end

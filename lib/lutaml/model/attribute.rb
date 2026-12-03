@@ -746,6 +746,15 @@ module Lutaml
           value.all? { |item| !item.is_a?(::Hash) && !item.is_a?(Serialize) }
       end
 
+      # Whether the list admits this Array on a singular attribute: a list
+      # with a scalar member admits an Array of members — scalars and model
+      # instances alike — each item taking its own lane (#1292).
+      def polymorphic_member_array?(value)
+        value.is_a?(Array) && value.none?(Hash) &&
+          has_polymorphic_list? &&
+          options[:polymorphic].any? { |member| member.is_a?(Class) && member < Type::Value }
+      end
+
       # The listed member type that owns this value: the first Value
       # member whose cast preserves the value's class, falling back to
       # the first Value member. The probe only runs on the rare
@@ -1015,7 +1024,7 @@ instance_object = nil)
         end
         return true unless options[:polymorphic]
 
-        valid_polymorphic_type?(value, resolved_type)
+        valid_polymorphic_type?(value)
       end
 
       def validate_polymorphic!(value, resolved_type)
@@ -1068,7 +1077,8 @@ instance_object = nil)
 
       def valid_collection!(value, caller)
         if collection_instance?(value) && !collection? &&
-            !value_policy.whole_value?(unresolved_type)
+            !value_policy.whole_value?(unresolved_type) &&
+            !polymorphic_member_array?(value)
           raise Lutaml::Model::CollectionTrueMissingError.new(name,
                                                               caller)
         end
@@ -1318,6 +1328,7 @@ instance_object = nil)
 
       def process_options!
         validate_options!(@options)
+        validate_polymorphic_entries!(@options[:polymorphic])
         if union?
           @options[:union_member_types] =
             Lutaml::Model::Type::Union.validate_members!(@options[:union_member_types])
@@ -1688,10 +1699,37 @@ instance_object = nil)
               "Invalid type: #{type}, must be a Symbol, String or a Class"
       end
 
-      def valid_polymorphic_type?(value, resolved_type)
+      # Validation agrees with the serializer. A listed scalar member admits
+      # scalars and arrays of them (polymorphic_scalar_member?) and, since
+      # the nested lane takes any model instance under the declared base,
+      # model instances too; a list of model classes only restricts them to
+      # the listed classes. The old predicate compared entries to
+      # value.class (Type::String is never a String) and then demanded the
+      # declared base type, so every admitted value failed here.
+      def valid_polymorphic_type?(value)
         return value.is_a?(type) unless has_polymorphic_list?
 
-        options[:polymorphic].include?(value.class) && value.is_a?(resolved_type)
+        return true if polymorphic_scalar_member?(value)
+        return false unless value.is_a?(Serialize)
+
+        list = options[:polymorphic]
+        list.any? { |member| member.is_a?(Class) && member < Type::Value } ||
+          list.any? { |entry| entry.is_a?(Class) && value.is_a?(entry) }
+      end
+
+      # Definition-time contract for the polymorphic list: an entry that can
+      # never match anything — a Symbol other than :array — fails the
+      # declaration instead of surfacing at serialization (#1292).
+      def validate_polymorphic_entries!(entries)
+        return unless entries.is_a?(Array)
+
+        entries.each do |entry|
+          next if entry.is_a?(Class) || entry == :array
+
+          raise ArgumentError,
+                "polymorphic entry #{entry.inspect} is not a type: use a " \
+                "class or :array"
+        end
       end
 
       def has_polymorphic_list?
