@@ -83,7 +83,6 @@ module Lutaml
     autoload :Diagnostic, "lutaml/lml/diagnostic"
     autoload :SourcePosition, "lutaml/lml/source_position"
     autoload :Positioned, "lutaml/lml/positioned"
-    autoload :VERSION, "lutaml/lml/version"
 
     # Type classes (Lutaml::Model::Type::Value subclasses, not models)
     autoload :LiteralValue, "lutaml/lml/literal_value"
