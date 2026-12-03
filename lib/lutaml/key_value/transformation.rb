@@ -1069,12 +1069,44 @@ child_mappings, options)
         parent[rule.serialized_name] = child_value unless child_value.nil?
       end
 
-      # Create value for an item (handles nested models and primitives)
-      #
-      # @param rule [CompiledRule] The rule
-      # @param value [Object] The value
-      # @param options [Hash] Options
-      # @return [Object] The value (could be Hash, primitive, or KeyValueElement)
+      # Whether the value is a listed scalar member of the attribute's
+      # polymorphic list: a Type::Value member admits non-model scalars
+      # (and, with :array, arrays of them); a list of model classes
+      # only admits model instances, so a scalar under it still raises
+      # in the nested-model validation.
+      def polymorphic_scalar_member?(rule, value)
+        list = polymorphic_list_for(rule)
+        return false unless list.is_a?(::Array)
+
+        scalar_member = list.any? do |member|
+          member.is_a?(Class) && member < Lutaml::Model::Type::Value
+        end
+        return false unless scalar_member
+
+        case value
+        when ::Hash, Lutaml::Model::Serialize
+          false
+        when ::Array
+          value.all? do |item|
+            !item.is_a?(::Hash) && !item.is_a?(Lutaml::Model::Serialize)
+          end
+        else
+          true
+        end
+      end
+
+      # The attribute's polymorphic list, read off the declaring
+      # class (the compiled rule carries the type, not the
+      # attribute).
+      def polymorphic_list_for(rule)
+        klass = model_class
+        return unless klass.is_a?(Class) &&
+          klass.include?(Lutaml::Model::Serialize)
+
+        attribute = klass.attributes[rule.attribute_name.to_sym]
+        attribute&.options&.[](:polymorphic)
+      end
+
       def coerce_accepted_nested_value(value, declared_class)
         NestedValueCoercion.coerce(value, declared_class)
       end
@@ -1088,6 +1120,12 @@ child_mappings, options)
           build_child_transformation(type_class)
       end
 
+      # Create value for an item (handles nested models and primitives)
+      #
+      # @param rule [CompiledRule] The rule
+      # @param value [Object] The value
+      # @param options [Hash] Options
+      # @return [Object] The value (could be Hash, primitive, or KeyValueElement)
       def create_value_for_item(rule, value, options)
         return nil if value.nil?
 
@@ -1101,8 +1139,20 @@ child_mappings, options)
                               rule.attribute_type < Lutaml::Model::Serialize
                           end
 
+        # A polymorphic list admits scalar members (Type::String,
+        # :array, ...) alongside model classes: a value that is a
+        # listed scalar member serializes through the scalar lane
+        # (#1292). The nested-model validation below demands a Serialize
+        # instance for every value, which rejected the scalar members
+        # the declaration explicitly allowed.
+        if is_nested_model && polymorphic_scalar_member?(rule, value)
+          is_nested_model = false
+
+        end
+
         if is_nested_model && !value.is_a?(Lutaml::Model::Serialize)
           # The KV mirror of the XML lane's #971 collapse: a tolerated
+
           # singular attribute holding an over-assigned collection
           # serializes its leading value instead of raising.
           attr = if model_class.respond_to?(:attributes)
@@ -1237,7 +1287,10 @@ child_mappings, options)
 
         # Validate that value is an instance of the expected Serializable type
         # When attribute_type is a Serializable class, value must be an instance of that class
-        if plan[:nested]
+        # A listed scalar member of a polymorphic list skips the nested
+        # lane (the dispatch in create_value_for_item and here must agree:
+        # #1292).
+        if plan[:nested] && !polymorphic_scalar_member?(rule, value)
           unless value.is_a?(rule.attribute_type)
             value = coerce_accepted_nested_value(value, rule.attribute_type)
             unless value.is_a?(rule.attribute_type)

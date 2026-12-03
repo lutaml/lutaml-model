@@ -727,6 +727,37 @@ module Lutaml
         type == Lutaml::Model::Type::Hash
       end
 
+      # Whether the attribute's polymorphic list admits this value as a
+      # listed scalar member: a Type::Value member is a scalar shape (and
+      # admits arrays of scalars; the :array symbol admits arrays too).
+      # A list of model classes only does not admit scalars (#1292).
+      def polymorphic_scalar_member?(value)
+        list = @options[:polymorphic]
+        return false unless list.is_a?(::Array)
+
+        scalar_member = list.any? do |member|
+          member.is_a?(Class) && member < Type::Value
+        end
+        return false unless scalar_member
+        return false if value.is_a?(::Hash) || value.is_a?(Serialize)
+        return true unless value.is_a?(::Array)
+
+        list.include?(:array) ||
+          value.all? { |item| !item.is_a?(::Hash) && !item.is_a?(Serialize) }
+      end
+
+      # The listed member type that owns this value: the first Value
+      # member whose cast preserves the value's class, falling back to
+      # the first Value member. The probe only runs on the rare
+      # polymorphic-scalar path.
+      def polymorphic_member_type_for(value)
+        members = @options[:polymorphic].select do |member|
+          member.is_a?(Class) && member < Type::Value
+        end
+        members.find { |member| member.cast(value).class == value.class } ||
+          members.first
+      end
+
       # The attribute a plain scalar coerces onto for a Serializable
       # type (#1228): the whole-value `map to: :content` form (a
       # content/root mapping whose sole target is a scalar attribute)
@@ -1191,6 +1222,14 @@ instance_object = nil)
                 "attribute '#{name}': the #{format} input for type " \
                 "#{klass} is a #{value.class}, and #{klass}.cast did " \
                 "not build one (received #{casted.class})"
+        end
+
+        # A polymorphic list with a scalar member (Type::String, ...)
+        # accepts a listed scalar verbatim: the member type owns the
+        # value, so the content-coercion contract below does not apply
+        # (#1292 - the declaration explicitly allows the scalar).
+        if serializable_type?(register) && polymorphic_scalar_member?(value)
+          return Type.lookup(polymorphic_member_type_for(value)).cast(value)
         end
 
         # The 0.8.x scalar-coercion contract (#1228): a plain string for
