@@ -42,8 +42,15 @@ module Lutaml
         # lutaml-model#88: nil unless the mapping partitions a wire key
         # with when_attribute rules — the common case pays one scan.
         partition = kv_partition(rules)
+        # #1311 lever 3: parent/root are the same for every rule of one
+        # node, so one cast-options hash serves the whole rule walk and
+        # carries the memoized propagated child options across its
+        # child-valued attributes.
+        cast_options = { lutaml_parent: instance,
+                         lutaml_root: instance.lutaml_root || instance }
         rules.each do |rule|
-          process_mapping_rule(data, instance, format, rule, options, partition)
+          process_mapping_rule(data, instance, format, rule, options,
+                               partition, cast_options)
         end
         collect_unmapped_keys(data, instance, mappings, rules)
 
@@ -292,7 +299,8 @@ module Lutaml
                                                   rule.hash_mappings)
             return false unless child_plan
 
-            rows << [rule, attr, :child_map, child_plan, nil, nil]
+            rows << [rule, attr, :child_map, child_plan, nil, nil, nil,
+                     kv_absent_action(attr, :child_map)]
             next
           end
 
@@ -309,11 +317,13 @@ module Lutaml
             # (polymorphic_map:), if any: the concrete class comes from
             # each document, so these rows serve the fallthrough case.
             poly = type.mappings_for(format, child_register)&.polymorphic_mapping
-            rows << [rule, attr, :model, type, child_rows, child_register, poly]
+            rows << [rule, attr, :model, type, child_rows, child_register, poly,
+                     kv_absent_action(attr, :model)]
           elsif type.is_a?(Class) && type < Lutaml::Model::Type::Value &&
               !attr.value_policy.whole_value?(type) &&
               !Lutaml::Model::Attribute.custom_from_probe?(type)
-            rows << [rule, attr, :scalar, nil, nil, nil]
+            rows << [rule, attr, :scalar, nil, nil, nil, nil,
+                     kv_absent_action(attr, :scalar)]
           else
             return false
           end
@@ -324,10 +334,33 @@ module Lutaml
             Array(rule.name).each { |name| claimed[name.to_s] = true } if rule.name
           end
           claimed.freeze
-          rows << [nil, nil, :unmapped, unmapped_target, claimed, nil]
+          rows << [nil, nil, :unmapped, unmapped_target, claimed, nil, nil, nil]
         end
         # No eligible rows at all (empty mapping) — nothing to gain.
         rows.empty? ? nil : rows
+      end
+
+      # The absent-key outcome of a plan row, compiled once (#1311):
+      # the walk assigns the attribute's default through its writer —
+      # nil when the attribute has none — except for a child-map rule
+      # with no default, where it returns before assigning. The implicit
+      # empty-collection default is the one proc default whose value is
+      # provably the collection itself, so the writer sees the same
+      # argument either way. Explicit defaults on model-valued and
+      # child-map rules keep the walk: whether a proc default materializes
+      # a document the rule must translate is not a per-class constant.
+      def self.kv_absent_action(attr, kind)
+        case kind
+        when :scalar
+          :set
+        when :model, :child_map
+          return :set if attr.default_kind == :none
+          return :set if attr.lazy_collection_default?
+
+          :walk
+        else
+          :walk
+        end
       end
 
       # The concrete class behind a :model row whose declared type carries
@@ -533,7 +566,7 @@ child_mappings)
           # the separate string_or_symbol_key? probe goes away.
           v = Lutaml::Model::Utils.fetch_str_or_sym(frame.doc, rule.name, MISSING)
           if v.equal?(MISSING)
-            (frame.absent ||= []) << rule
+            (frame.absent ||= []) << row
             i += 1
             next
           end
@@ -638,9 +671,7 @@ child_mappings)
 
           instance.public_send(row[0].kv_setter, v)
         end
-        frame.absent&.each do |rule|
-          process_mapping_rule(frame.doc, instance, frame.format, rule, frame.options, nil)
-        end
+        kv_apply_absent(frame, instance)
         frame.children&.each do |child|
           child.lutaml_parent = instance
           child.lutaml_root ||= instance.lutaml_root || instance
@@ -660,6 +691,35 @@ child_mappings)
           end
         end
         instance
+      end
+
+      # Absent keys through the compiled per-row action (#1311) instead
+      # of the per-rule walk: on the expressir corpus the absent walks
+      # were ~three quarters of the lane's samples. A :set row assigns
+      # the attribute's default exactly as the walk would — the
+      # DEFAULT_VALUE_MAP sends the omitted sentinel to nil, and the
+      # writer casts and marks the value set; :skip leaves the constructor
+      # seed (child-map rules with no default). Runtime value-map
+      # overrides keep the walk: their outcome is not a per-class
+      # constant.
+      def kv_apply_absent(frame, instance)
+        return unless frame.absent
+
+        overrides = frame.options[:nil] || frame.options[:empty] ||
+          frame.options[:omitted]
+        frame.absent.each do |row|
+          rule = row[0]
+          action = overrides ? :walk : row[7]
+          case action
+          when :set
+            value = row[1].default_value(frame.register, instance)
+            value = nil if Lutaml::Model::Utils.uninitialized?(value)
+            instance.public_send(rule.kv_setter, value)
+          when :walk
+            process_mapping_rule(frame.doc, instance, frame.format, rule,
+                                 frame.options, nil)
+          end
+        end
       end
 
       def process_rule!(instance, rule, hash, format, _mappings, options)
@@ -1029,7 +1089,7 @@ child_mappings)
       end
 
       def process_mapping_rule(doc, instance, format, rule, options = {},
-partition = nil)
+partition = nil, cast_options = nil)
         plans = walk_plans_for(format)
         plan = plans[rule] ||= build_walk_plan(format, rule)
         kind = plan.kind
@@ -1086,7 +1146,7 @@ partition = nil)
                 end
         unless kind == :hash_map
           value = cast_value(value, attr, format, rule,
-                             instance)
+                             instance, cast_options)
         end
 
         # Range errors stay eager here. The over-count error only fires when the
@@ -1323,12 +1383,20 @@ partition = nil)
         end
       end
 
-      def cast_value(value, attr, format, rule, instance)
-        cast_options = rule.polymorphic ? { polymorphic: rule.polymorphic } : {}
-        cast_options[:lutaml_parent] = instance if instance
-        if instance
-          cast_options[:lutaml_root] =
-            (instance.lutaml_root || instance)
+      def cast_value(value, attr, format, rule, instance, cast_options = nil)
+        # #1311 lever 3: the node's shared cast-options hash replaces the
+        # per-rule allocation; the rule's polymorphic list must not leak
+        # into siblings, so it rides a copy.
+        unless cast_options
+          cast_options = {}
+          cast_options[:lutaml_parent] = instance if instance
+          if instance
+            cast_options[:lutaml_root] =
+              (instance.lutaml_root || instance)
+          end
+        end
+        if rule.polymorphic
+          cast_options = cast_options.merge(polymorphic: rule.polymorphic)
         end
         attr.cast(value, format, lutaml_register, cast_options)
       end

@@ -433,5 +433,86 @@ RSpec.describe "KV group-then-bulk hydration" do
       end
     end
   end
-  
+
+  # #1311 levers 1 and 2: absent keys take a compiled per-row action
+  # instead of the per-rule walk, and custom-initialize classes
+  # construct against the compiled walk seed (the #1059 contract)
+  # rather than the generic attribute walk.
+  describe "absent-key actions and walk-seed construction" do
+    let(:model_class) do
+      Class.new(Lutaml::Model::Serializable) do
+        attribute :plain, :string
+        attribute :with_default, :string, default: "d"
+        attribute :items, :string, collection: true, initialize_empty: true
+        attribute :plain_items, :string, collection: true
+
+        key_value do
+          map "plain", to: :plain
+          map "with_default", to: :with_default
+          map "items", to: :items
+          map "plain_items", to: :plain_items
+        end
+      end
+    end
+
+    before { stub_const("KvGroup::Absent", model_class) }
+
+    it "seeds absent defaults through the writer, as the per-rule walk does" do
+      model = KvGroup::Absent.from_hash({})
+
+      expect(model.with_default).to eq("d")
+      expect(model.using_default?(:with_default)).to be(false)
+      expect(model.using_default?(:plain)).to be(false)
+      expect(model.items).to eq([])
+      expect(model.plain_items).to be_nil
+      expect(model.to_hash).to eq({ "with_default" => "d" })
+    end
+
+    it "keeps the writer outcome for a present-nil key" do
+      model = KvGroup::Absent.from_hash({ "plain" => nil })
+
+      expect(model.plain).to be_nil
+      expect(model.using_default?(:plain)).to be(false)
+      expect(model.to_hash).to eq({ "with_default" => "d" })
+    end
+
+    it "routes absent keys through the walk when value-map overrides are given" do
+      model = KvGroup::Absent.from_hash({}, omitted: :empty)
+
+      expect(model.plain).to eq("")
+      expect(model.using_default?(:plain)).to be(false)
+      # An empty string is dropped from the serialized form (render_empty
+      # is off by default), exactly as the per-rule walk renders it.
+      expect(model.to_hash).to eq({ "with_default" => "d" })
+    end
+
+    it "runs a custom initialize against the compiled walk seed" do
+      custom = Class.new(Lutaml::Model::Serializable) do
+        attribute :a, :string
+        attribute :b, :string, default: "d"
+        attribute :items, :string, collection: true, initialize_empty: true
+
+        key_value do
+          map "a", to: :a
+          map "b", to: :b
+          map "items", to: :items
+        end
+
+        attr_reader :seen
+
+        def initialize(options = {})
+          super
+          @seen = [a, b, items]
+        end
+      end
+      stub_const("KvGroup::CustomInit", custom)
+
+      model = KvGroup::CustomInit.from_hash({ "a" => "x" })
+
+      expect(model.seen).to eq([nil, "d", []])
+      expect(model.a).to eq("x")
+      expect(model.b).to eq("d")
+      expect(model.to_hash).to eq({ "a" => "x", "b" => "d" })
+    end
+  end
 end
