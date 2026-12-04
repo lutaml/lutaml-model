@@ -103,6 +103,24 @@ Keep each consumer package standalone, with its own manifest, dependency pins,
 replay corpus index, and CI. This permits future package relocation without
 changing LML IDs or making the core repository a runtime dependency.
 
+=== Generated corpora live outside the working tree
+
+The real mml pilot's exported graph payloads are hundreds of thousands of
+lines, so they are not carried in this repository. They live in
+link:https://github.com/lutaml/lutaml-model-corpus[lutaml/lutaml-model-corpus],
+and `spec/support/lml_corpus.rb` fetches them at a pinned commit into
+`spec/fixtures/lml_mml/` (gitignored) before the pilot and materialization
+specs, or `scripts/lml/export_mml.rb --check`, read them. Every fetched file is
+verified against the sha256 entries of
+`spec/fixtures/lml_mml/manifest.json`; a mismatch is an error, never a silent
+rewrite. The package's small files and the manifest stay in this repository.
+
+To publish a regenerated corpus: run `bundle exec ruby scripts/lml/export_mml.rb`
+(the mml source is pinned inside that script), copy the payload files into
+lutaml-model-corpus under `lml_mml/`, merge them there, then point `REVISION` in
+`spec/support/lml_corpus.rb` at the merged commit and commit the regenerated
+manifest in the same change.
+
 == See also
 
 * link:../_references/lml-contract[LML contract reference]
