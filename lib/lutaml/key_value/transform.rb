@@ -271,10 +271,18 @@ module Lutaml
           # dispatch and registered type substitutions own their cast
           # (the per-rule walk threads them through cast options).
           return false if attr.collection? && attr.collection.is_a?(Range)
-          return false if attr.polymorphic? || attr.union? ||
-            attr.custom_collection?
+          return false if attr.union? || attr.custom_collection?
 
           type = attr.type(register)
+          # A polymorphic VALUE attribute (a model-typed attribute whose
+          # concrete class the walk resolves) owns its cast on the walk.
+          # A polymorphic_class flag on a SCALAR attribute marks the
+          # class's discriminator (`_class`): it is a plain scalar here —
+          # with or without the map on this rule, exactly as the walk
+          # reads it — and the concrete child class comes from each
+          # document at build time (kv_group_child_class).
+          return false if attr.polymorphic? &&
+            !(type.is_a?(Class) && type < Lutaml::Model::Type::Value)
           return false if Lutaml::Model::GlobalContext.context(register)
             .substitution_for(type).any?
 
@@ -303,8 +311,12 @@ module Lutaml
 
             # child_register rides the row: the plan was BUILT under it,
             # and rebuilding the resolution per model row per document
-            # cost a Concurrent::Map hop each time (TODO.perf 14).
-            rows << [rule, attr, :model, type, child_rows, child_register]
+            # cost a Concurrent::Map hop each time (TODO.perf 14). The
+            # seventh slot is the child's class-level discriminator rule
+            # (polymorphic_map:), if any: the concrete class comes from
+            # each document, so these rows serve the fallthrough case.
+            poly = type.mappings_for(format, child_register)&.polymorphic_mapping
+            rows << [rule, attr, :model, type, child_rows, child_register, poly]
           elsif type.is_a?(Class) && type < Lutaml::Model::Type::Value &&
               !attr.value_policy.whole_value?(type) &&
               !Lutaml::Model::Attribute.custom_from_probe?(type)
@@ -323,6 +335,30 @@ module Lutaml
         end
         # No eligible rows at all (empty mapping) — nothing to gain.
         rows.empty? ? nil : rows
+      end
+
+      # The concrete class behind a :model row whose declared type carries
+      # a class-level discriminator (polymorphic_map:), read from one
+      # document the way resolve_polymorphic reads it — the discriminator
+      # key, the map entry, Object.const_get — with an entry that resolves
+      # to the declared type itself falling through to the row's own rows.
+      # Returns [class, rows, register]: the concrete class hydrates through
+      # its own cached plan; nil when that plan is ineligible, so the node
+      # takes the walk (which owns the error for a missing discriminator).
+      def self.kv_group_child_class(type, rows, poly, doc, format, register)
+        key = doc[poly.name]
+        klass_name = key && poly.polymorphic_map[key]
+        return nil unless klass_name
+
+        klass = Object.const_get(klass_name)
+        return [type, rows, register] if klass == type
+
+        klass_register = Lutaml::Model::Register.resolve_for_child(klass,
+                                                                  register)
+        klass_rows = kv_group_plan(klass, format, klass_register)
+        return nil unless klass_rows
+
+        [klass, klass_rows, klass_register]
       end
 
       # Class-level twin of the walk's child-map compile: the registry
@@ -554,11 +590,26 @@ child_mappings)
       private
 
       # :child when the frame's pending row has a document the plan
-      # covers, :fallback otherwise.
+      # covers, :fallback otherwise. A :model row whose declared type
+      # carries a class-level discriminator (polymorphic_map:, the seventh
+      # slot) resolves the concrete class from EACH document, so the
+      # frame's request follows the document, not the row.
       def request_child(frame)
         document = frame.next_child_document
         return :fallback unless document
 
+        row = frame.rows[frame.pending_index]
+        if (poly = row[6])
+          resolved = self.class.kv_group_child_class(row[3], row[4], poly,
+                                                     document, frame.format,
+                                                     row[5])
+          return :fallback unless resolved
+
+          frame.request_transform = self.class.cached_transform(resolved[0],
+                                                                resolved[2])
+          frame.request_rows = resolved[1]
+          frame.request_register = resolved[2]
+        end
         frame.request_doc = document
         :child
       end
