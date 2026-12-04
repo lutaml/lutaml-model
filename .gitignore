@@ -12,6 +12,13 @@
 # rspec failure tracking
 .rspec_status
 
+# LML mml pilot payloads: fetched from lutaml/lutaml-model-corpus at a
+# pinned commit and verified against spec/fixtures/lml_mml/manifest.json
+/spec/fixtures/lml_mml/v3-math-nested.json
+/spec/fixtures/lml_mml/v3-math-nested.yaml
+/spec/fixtures/lml_mml/v4-math-nested.json
+/spec/fixtures/lml_mml/v4-math-nested.yaml
+
 # Direnv
 .direnv/
 

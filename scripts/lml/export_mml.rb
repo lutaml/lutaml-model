@@ -240,6 +240,10 @@ module LmlMml
       FileUtils.mkdir_p(options[:package])
       payloads.each { |path, bytes| File.binwrite(File.join(options[:package], path), bytes) }
     end
+    # The large payloads are not carried in the working tree; a check
+    # reads them from the corpus first (see spec/support/lml_corpus.rb).
+    require_relative "../../spec/support/lml_corpus"
+    LmlCorpus.materialize!(options[:package]) if options[:check]
     report = check(options[:package], payloads, require_complete: options[:complete])
     puts LmlPreservation.json(report)
     report.fetch("errors").empty? ? 0 : 1

@@ -2,10 +2,11 @@
 
 require "spec_helper"
 require_relative "../../../scripts/lml/export_mml"
+require_relative "../../support/lml_corpus"
 require "tmpdir"
 
 RSpec.describe LmlMml do
-  let(:directory) { described_class::PACKAGE }
+  let(:directory) { LmlCorpus.materialize!(described_class::PACKAGE) }
   let(:manifest) { JSON.parse(File.read(File.join(directory, "manifest.json"))) }
   let(:oracles) { JSON.parse(File.read(File.join(directory, "oracle.json"))).fetch("cases") }
   let(:inventory) { JSON.parse(File.read(File.join(directory, "inventory.json"))) }

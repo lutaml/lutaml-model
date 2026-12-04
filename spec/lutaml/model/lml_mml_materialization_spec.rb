@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require_relative "../../support/lml_corpus"
 require "json"
 require "open3"
 require "tmpdir"
 require "fileutils"
 
 RSpec.describe "Fresh-process real MML materialization" do
-  let(:package) { File.expand_path("../../fixtures/lml_mml", __dir__) }
+  let(:package) { LmlCorpus.materialize!(File.expand_path("../../fixtures/lml_mml", __dir__)) }
   let(:runner) { File.expand_path("../../fixtures/lml_mml_materialization/replay.rb", __dir__) }
   let(:manifest) { JSON.parse(File.read(File.join(package, "manifest.json"))) }
   let(:oracles) { JSON.parse(File.read(File.join(package, "oracle.json"))).fetch("cases") }
