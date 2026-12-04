@@ -294,24 +294,31 @@ module Lutaml
           alias attributes attribute
           alias groups group
 
+          # XSD 1.1 §4.2.4 assembly: every override entry composes the
+          # view of its referenced document once. The entry is shared by
+          # reference with every viewer, so the view is too, and a chase
+          # that comes back to a location on its own chain finds the
+          # entry still uncomposed and leaves it so (as for a cyclic
+          # include) instead of chasing its own assembly forever
+          # (#1299). Runs after the tree is parsed (the override's
+          # children are populated), before root assignment.
           def apply_overrides!(seen = nil)
             seen ||= {}.compare_by_identity
             return self if seen[self]
 
             seen[self] = true
             Array(override).each do |entry|
-              next unless entry.is_a?(Override) && entry.schema_path
-              next if self.class.in_progress?(entry.schema_path)
+              next unless entry.is_a?(Override)
 
-              self.class.add_in_progress(entry.schema_path)
+              path = entry.schema_path
+              next unless path
+              next if entry.composed || self.class.in_progress?(path)
+
+              self.class.add_in_progress(path)
               referenced = insert_in_processed_schemas(entry)
-              self.class.remove_in_progress(entry.schema_path)
-              next unless referenced
-
-              applied = Lutaml::Model::Utils.deep_dup(referenced)
-              entry.apply_to!(applied)
-              override(applied)
-              applied.apply_overrides!(seen)
+              entry.compose(referenced) if referenced
+            ensure
+              self.class.remove_in_progress(path)
             end
             %i[include import].each do |kind|
               Array(public_send(kind)).each do |nested|
@@ -338,15 +345,10 @@ module Lutaml
             namespaces.uniq
           end
 
-          # XSD 1.1 s4.2.4 override application (the assembly pass): each
-          # override resolves its referenced document through the same
-          # location machinery includes use, replaces the same-named
-          # components on a COPY (the processed-schemas memo shares
-          # originals across references; an override is local to this
-          # reference), and appends the applied document to the override
-          # collection so the schema walk reaches it in place of the raw
-          # document. Runs after the tree is parsed (the override's
-          # children are populated), before root assignment.
+          # An xs:include / xs:import declaration resolves its document
+          # through the location machinery; a location already on the
+          # chain is not chased again (cyclic references compose as
+          # multiple inclusions of the same document).
           def setup_import_and_include(klass, model, schema, args = {})
             instance = init_instance_of(klass, schema.attributes || {}, args)
             annotation_object(instance, schema)
@@ -424,6 +426,7 @@ module Lutaml
           class << self
             def reset_processed_schemas
               @processed_schemas = {}
+              @in_progress = []
             end
 
             def processed_schemas

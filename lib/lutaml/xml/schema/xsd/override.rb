@@ -56,31 +56,72 @@ module Lutaml
             Glob.include_schema(schema_path) if schema_path && Glob.location?
           end
 
-          # XSD 1.1 §4.2.4: the referenced document's components are
-          # replaced by this override's same-named children. Matching is
-          # by component kind and name; a child with no counterpart adds
-          # to the referenced document (lenient); children without a name
-          # (ref-form, anonymous) carry no replacement. Applied on a copy
-          # of the referenced schema so the override stays local to the
-          # referencing document.
-          def apply_to!(target_schema)
-            COMPONENT_KINDS.each do |kind, name_attr|
-              Array(public_send(kind)).each do |replacement|
-                name = replacement.public_send(name_attr)
-                next if name.nil?
+          # The composed view of the referenced document (XSD 1.1 §4.2.4):
+          # a new schema whose component collections carry each same-named
+          # component replaced by this override's child and the rest of
+          # the children appended. Matching is by component kind and
+          # name; a child with no counterpart adds to the view (lenient);
+          # children without a name (ref-form, anonymous) carry no
+          # replacement. The referenced document and its components are
+          # shared by reference and never mutated, so every document
+          # overriding the same target composes against the same
+          # originals.
+          def composed
+            @composed
+          end
 
-                components = target_schema.public_send(kind)
-                index = components.index do |component|
-                  component.public_send(name_attr) == name
-                end
-                if index
-                  components[index] = replacement
-                else
-                  components << replacement
-                end
+          # Composes (once) against the referenced document; the entry is
+          # shared by every viewer, so a chase coming back to it finds the
+          # view already composed (#1299).
+          def compose(referenced)
+            return @composed if @composed
+
+            view = Schema.new(**view_attributes(referenced))
+            view.element_order = referenced.element_order
+            @composed = view
+          end
+
+          # Root the composed view as its own schema root, as the parsed
+          # document it views is.
+          def assign_root!(root = self, seen = nil)
+            seen ||= {}.compare_by_identity
+            super
+            composed&.assign_root!(composed, seen)
+            self
+          end
+
+          private
+
+          def view_attributes(referenced)
+            Schema.attributes.each_with_object({}) do |(name, _attribute), values|
+              value = referenced.public_send(name)
+              values[name] = if COMPONENT_KINDS.key?(name)
+                               substitute_components(name, value)
+                             elsif value.is_a?(Array)
+                               value.dup
+                             else
+                               value
+                             end
+            end
+          end
+
+          def substitute_components(kind, components)
+            name_attr = COMPONENT_KINDS[kind]
+            substituted = Array(components).dup
+            Array(public_send(kind)).each do |replacement|
+              name = replacement.public_send(name_attr)
+              next if name.nil?
+
+              index = substituted.index do |component|
+                component.public_send(name_attr) == name
+              end
+              if index
+                substituted[index] = replacement
+              else
+                substituted << replacement
               end
             end
-            target_schema
+            substituted
           end
 
           Lutaml::Xml::Schema::Xsd.register_model(self, :override)
