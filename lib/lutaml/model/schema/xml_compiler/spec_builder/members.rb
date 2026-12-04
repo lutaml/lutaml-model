@@ -31,6 +31,7 @@ module Lutaml
                 xml_name: attr.name,
                 kind: :attribute,
                 default: attr.default,
+                required: attribute_required?(attr),
               )
             end
 
@@ -43,7 +44,15 @@ module Lutaml
                 type: build_type_ref(type_str || "string"),
                 xml_name: item.name.to_s,
                 kind: kind,
+                required: attribute_required?(item),
               )
+            end
+
+            # An attribute a document must supply: `use="required"`. The
+            # default is optional, so only the explicit requirement binds.
+            def attribute_required?(attr)
+              attr.is_a?(Lutaml::Xml::Schema::Xsd::Attribute) &&
+                attr.use == "required"
             end
 
             # ----- Elements --------------------------------------------------
@@ -138,6 +147,7 @@ module Lutaml
                 xml_name: target.xml_name,
                 kind: :attribute,
                 default: target.default,
+                required: target.required || attribute_required?(attr),
               )
             end
 

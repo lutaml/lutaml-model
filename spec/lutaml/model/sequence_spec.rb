@@ -396,6 +396,54 @@ RSpec.describe "Sequence" do
     end
     let(:klass) { SequenceSpec::CeramicRestricted }
 
+    # An optional scalar member (XSD minOccurs="0", maxOccurs="1") may be
+    # absent: the sequence validator skips it and continues with the next
+    # member instead of reporting the element that follows as out of order.
+    context "with an optional scalar member between required ones" do
+      let(:model) do
+        Class.new(Lutaml::Model::Serializable) do
+          attribute :title, :string, required: true
+          attribute :note, :string
+          attribute :meta, :string
+          attribute :items, :string, collection: 0..Float::INFINITY
+
+          xml do
+            element "Doc"
+            sequence do
+              map_element :title, to: :title
+              map_element :note, to: :note
+              map_element :meta, to: :meta
+              map_element :items, to: :items
+            end
+          end
+        end
+      end
+
+      it "accepts an instance that omits the optional member" do
+        instance = model.from_xml("<Doc><title>t</title><meta>m</meta></Doc>")
+        expect { instance.validate! }.not_to raise_error
+      end
+
+      it "accepts an instance that omits the optional member before a collection" do
+        instance = model.from_xml(
+          "<Doc><title>t</title><items>a</items><items>b</items></Doc>",
+        )
+        expect { instance.validate! }.not_to raise_error
+      end
+
+      it "still rejects a member that is out of order" do
+        instance = model.from_xml("<Doc><meta>m</meta><title>t</title></Doc>")
+        expect { instance.validate! }
+          .to raise_error(Lutaml::Model::ValidationError, /title/)
+      end
+
+      it "still rejects a missing required member" do
+        instance = model.from_xml("<Doc><note>n</note></Doc>")
+        expect { instance.validate! }
+          .to raise_error(Lutaml::Model::ValidationError, /title/)
+      end
+    end
+
     it "does not raise for correct order" do
       expect do
         sequence.validate_content!(
