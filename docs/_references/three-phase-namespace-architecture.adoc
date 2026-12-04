@@ -332,7 +332,7 @@ The `DeclarationPlanner` creates optimal xmlns declaration strategies:
 
 Applies the plan during XML generation.
 
-All XML adapters (Nokogiri, Oga, Ox) use the three-phase architecture:
+All XML adapters (Nokogiri, Ox) use the three-phase architecture:
 
 * `build_element_with_plan` - Core element building with namespace plan
 * `build_ordered_element_with_plan` - Ordered content support
@@ -439,7 +439,6 @@ an optimal declaration strategy:
 All XML adapters have been updated to use the three-phase architecture:
 
 **NokogiriAdapter** (`lib/lutaml/model/xml/nokogiri_adapter.rb`)
-**OgaAdapter** (`lib/lutaml/model/xml/oga_adapter.rb`)
 **OxAdapter** (`lib/lutaml/model/xml/ox_adapter.rb`)
 
 Each adapter implements:

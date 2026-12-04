@@ -22,6 +22,15 @@ jobs:
   # raw-interpolated into the reusable workflow's jq program, hence the
   # JSON array literal (metanorma/ci#462 supplies the input). Today's
   # default slice is 3.3-only.
+  #
+  # macOS sits out of pull_request runs: 31 macOS cells per push ×
+  # 1–2 h dependent suites on the repository's small macOS runner pool
+  # queued each PR for hours before running (plurimath: 2.5 h queue +
+  # 2 h10 m suite). Pull requests validate on ubuntu + windows; every
+  # merge to main runs the full three-OS matrix, so macOS coverage
+  # lands before any release. matrix_os composes with matrix_ruby
+  # through the same jq program (the os key joins the repo × ruby
+  # cross product).
   rake:
     uses: metanorma/ci/.github/workflows/dependent-rake.yml@main
     with:
@@ -34,9 +43,29 @@ jobs:
       # the failed-example names, and a deterministic CI-only failure
       # (the glossarist/iev leg, 2026-10-31) cannot be diagnosed from
       # names alone.
-      command: set +e; echo "spec-files=$(find spec -name '*_spec.rb' 2>/dev/null | wc -l)"; bundle exec rspec > rspec-run.log 2>&1; code=$?; echo "rspec-exit=$code"; tail -25 rspec-run.log; grep -B2 -A14 "Failure/Error" rspec-run.log | head -160; exit $code
+      command: set +e; echo "spec-files=$(find spec -name '*_spec.rb' 2>/dev/null | wc -l)"; echo "lutaml-model-under-test:"; bundle info lutaml-model 2>/dev/null | sed -n '1,4p'; bundle exec rspec > rspec-run.log 2>&1; code=$?; echo "rspec-exit=$code"; tail -25 rspec-run.log; grep -B2 -A14 "Failure/Error" rspec-run.log | head -160; exit $code
       repos-json-file: .github/workflows/dependent-repos.json
       matrix_ruby: '[{"version":"4.0","rubygems":"latest","bundler":"default","experimental":false}]'
+      matrix_os: ${{ github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '' }}
+      # metanorma/ci's tool-setup-action retired inkscape and ghostscript
+      # (2026-11-12) and ffmpeg (2026-11-26), so those setup-tools names
+      # are ignored and ukiryu's specs for them are skipped rather than
+      # run. Install them here, the way the retired actions did.
+      before-setup-ruby: |
+        case "$RUNNER_OS" in
+          Linux)
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends inkscape ghostscript ffmpeg
+            ;;
+          macOS)
+            export HOMEBREW_NO_AUTO_UPDATE=1
+            HOMEBREW_CASK_OPTS=--no-quarantine brew install --cask inkscape
+            brew install ghostscript ffmpeg
+            ;;
+          Windows)
+            choco install --no-progress -y inkscape ghostscript ffmpeg
+            ;;
+        esac
       after-setup-ruby: |
         if [ -f frontend/package.json ]; then cd frontend && npm install && npm run build; fi
     secrets:
@@ -46,13 +75,77 @@ jobs:
   # inkscape/imagemagick/ghostscript and raises if absent, and its
   # smoke suite exercises exiftool, yq and ffmpeg too; the metanorma
   # renderers run full document renders.
+  #
+  # Blocking tier (#1225): metanorma-cli runs against the PR branch and
+  # its failures gate the PR.
   rake-with-tools:
     uses: metanorma/ci/.github/workflows/dependent-rake.yml@main
     with:
-      command: set +e; echo "spec-files=$(find spec -name '*_spec.rb' 2>/dev/null | wc -l)"; bundle exec rspec; code=$?; echo "rspec-exit=$code"; exit $code
+      # The provenance lines pin WHICH lutaml-model the suite ran
+      # against (path-injected branch vs rubygems release), so a red
+      # dependent log is attributable at a glance (#1225).
+      command: set +e; echo "spec-files=$(find spec -name '*_spec.rb' 2>/dev/null | wc -l)"; echo "lutaml-model-under-test:"; bundle info lutaml-model 2>/dev/null | sed -n '1,4p'; bundle exec rspec; code=$?; echo "rspec-exit=$code"; exit $code
       repos-json-file: .github/workflows/dependent-repos-tools.json
-      setup-tools: 'inkscape,ghostscript,exiftool,ffmpeg,imagemagick,yq'
+      setup-tools: 'exiftool,imagemagick,yq'
       matrix_ruby: '[{"version":"4.0","rubygems":"latest","bundler":"default","experimental":false}]'
+      matrix_os: ${{ github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '' }}
+      # metanorma/ci's tool-setup-action retired inkscape and ghostscript
+      # (2026-11-12) and ffmpeg (2026-11-26), so those setup-tools names
+      # are ignored and ukiryu's specs for them are skipped rather than
+      # run. Install them here, the way the retired actions did.
+      before-setup-ruby: |
+        case "$RUNNER_OS" in
+          Linux)
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends inkscape ghostscript ffmpeg
+            ;;
+          macOS)
+            export HOMEBREW_NO_AUTO_UPDATE=1
+            HOMEBREW_CASK_OPTS=--no-quarantine brew install --cask inkscape
+            brew install ghostscript ffmpeg
+            ;;
+          Windows)
+            choco install --no-progress -y inkscape ghostscript ffmpeg
+            ;;
+        esac
+      after-setup-ruby: |
+        if [ -f frontend/package.json ]; then cd frontend && npm install && npm run build; fi
+    secrets:
+      pat_token: ${{ secrets.LUTAML_CI_PAT_TOKEN }}
+
+  # Informational tier (#1225): these dependents carry red suites for
+  # their own reasons (uniword's annotated TODO.validate fixture debt,
+  # ukiryu's runner-tool smoke, docbook/rfcxml released-state
+  # breakage), so their failures are reported as notices and do not
+  # gate the PR. They still run the full injection; only the exit
+  # status is non-blocking.
+  rake-with-tools-informational:
+    uses: metanorma/ci/.github/workflows/dependent-rake.yml@main
+    with:
+      command: set +e; echo "spec-files=$(find spec -name '*_spec.rb' 2>/dev/null | wc -l)"; echo "lutaml-model-under-test:"; bundle info lutaml-model 2>/dev/null | sed -n '1,4p'; bundle exec rspec > rspec-run.log 2>&1; code=$?; echo "informational rspec-exit=$code (non-blocking notice)"; tail -25 rspec-run.log; grep -B2 -A14 "Failure/Error" rspec-run.log | head -160; exit 0
+      repos-json-file: .github/workflows/dependent-repos-tools-informational.json
+      setup-tools: 'exiftool,imagemagick,yq'
+      matrix_ruby: '[{"version":"4.0","rubygems":"latest","bundler":"default","experimental":false}]'
+      matrix_os: ${{ github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '' }}
+      # metanorma/ci's tool-setup-action retired inkscape and ghostscript
+      # (2026-11-12) and ffmpeg (2026-11-26), so those setup-tools names
+      # are ignored and ukiryu's specs for them are skipped rather than
+      # run. Install them here, the way the retired actions did.
+      before-setup-ruby: |
+        case "$RUNNER_OS" in
+          Linux)
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends inkscape ghostscript ffmpeg
+            ;;
+          macOS)
+            export HOMEBREW_NO_AUTO_UPDATE=1
+            HOMEBREW_CASK_OPTS=--no-quarantine brew install --cask inkscape
+            brew install ghostscript ffmpeg
+            ;;
+          Windows)
+            choco install --no-progress -y inkscape ghostscript ffmpeg
+            ;;
+        esac
       after-setup-ruby: |
         if [ -f frontend/package.json ]; then cd frontend && npm install && npm run build; fi
     secrets:

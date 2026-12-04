@@ -3,16 +3,12 @@
 module Lutaml
   module Xml
     module Adapter
-      # Base class for XML adapters providing shared functionality.
+      # Base class for the XML adapter providing shared functionality.
       #
-      # This class extracts common code from NokogiriAdapter, OxAdapter,
-      # OgaAdapter, and RexmlAdapter to reduce duplication and ensure
-      # consistent behavior across adapters.
-      #
-      # Subclasses must implement:
-      # - MOXML_ADAPTER - Moxml adapter implementation for parsing
-      # - BUILDER_CLASS - Builder implementation for serialization
-      # - PARSED_ELEMENT_CLASS - Adapter element class returned by parsing
+      # MoxmlAdapter is the one concrete lane; the engine contract
+      # (moxml adapter class, parse-error class, empty-document error
+      # shape) resolves per engine through its ENGINE_CONFIGS, so the
+      # defaults here are the engine-independent fallbacks.
       #
       # @abstract Subclass and implement required methods
       class BaseAdapter < Document
@@ -29,7 +25,21 @@ module Lutaml
                                        "The XML may be empty, contain only whitespace, " \
                                        "or consist only of an XML declaration."
         EMPTY_DOCUMENT_ERROR_TYPE = :invalid_format
-        PARSE_ERROR_CLASS = nil
+
+        # The adapter contract the parse/serialize machinery reads.
+        # MoxmlAdapter resolves every answer from the serving engine;
+        # the defaults here keep the contract total on this base.
+        def self.parsed_element_class
+          Lutaml::Xml::AdapterElement
+        end
+
+        def self.empty_document_error_message
+          EMPTY_DOCUMENT_ERROR_MESSAGE
+        end
+
+        def self.empty_document_error_type
+          EMPTY_DOCUMENT_ERROR_TYPE
+        end
 
         # Convert a Formal Public Identifier (FPI) to a URN per RFC 3151.
         # FPI examples: "-//OASIS//DTD XML Exchange Table Model 19990315//EN"

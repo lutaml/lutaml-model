@@ -8,14 +8,14 @@ module Lutaml
       # Generates RELAX NG schemas from LutaML model classes. The
       # emission rides the configured engine through the moxml layer
       # (#1184); an explicit adapter option keeps the dedicated
-      # Nokogiri/Oga wrappers available.
+      # Nokogiri wrapper available.
       class RelaxngSchema
         extend Lutaml::Model::Schema::SharedMethods
 
         def self.generate(klass, options = {})
           register = extract_register_from(klass)
           adapter = options[:adapter] ||
-            Lutaml::Model::Config.xml_adapter_type || :nokogiri
+            Lutaml::Xml.moxml_engine
           builder = Builder.new(
             adapter_type: adapter,
             options: { encoding: "UTF-8" },

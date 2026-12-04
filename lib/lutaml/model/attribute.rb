@@ -147,10 +147,65 @@ module Lutaml
       end
 
       def self.cast_from_string!(type)
+        ensure_namespace_eager_loaded(type)
         Type.const_get(type)
       rescue NameError
         raise ArgumentError, "Unknown Lutaml::Model::Type: #{type}"
       end
+
+      # When a string-typed attribute references a class inside a namespace
+      # that uses autoload + lazy per-file registration (e.g. `Mml::V3::Math`,
+      # where sibling types register themselves as a side-effect of their
+      # file being loaded), resolving just the leaf constant via `const_get`
+      # leaves the sibling types unregistered. Deserialization of the root
+      # then fails because the registry has no entry for child element types.
+      #
+      # To fix this, walk each parent namespace segment of the string-typed
+      # reference and force every direct child constant to resolve. Each
+      # resolution triggers its autoload, which fires any per-file
+      # registration side-effects.
+      #
+      # Each namespace is touched at most once per process (memoized in
+      # `@eager_loaded_namespaces`) to keep repeated attribute declarations
+      # cheap.
+      def self.ensure_namespace_eager_loaded(type)
+        return unless type.is_a?(String) && type.include?("::")
+
+        segments = type.split("::")
+        return if segments.length < 2
+
+        @eager_loaded_namespaces ||= {}
+        @eager_loaded_namespaces_mutex ||= Mutex.new
+
+        segments[0..-2].each_with_object(+"") do |segment, accumulator|
+          accumulator << "::" unless accumulator.empty?
+          accumulator << segment
+          namespace_name = accumulator.freeze
+
+          @eager_loaded_namespaces_mutex.synchronize do
+            next if @eager_loaded_namespaces[namespace_name]
+
+            begin
+              namespace = Object.const_get(namespace_name)
+            rescue NameError
+              next
+            end
+            next unless namespace.is_a?(Module)
+
+            # Force every direct child constant to resolve, triggering any
+            # pending autoloads. Skip constants that fail to load (they may
+            # be defined dynamically or have unsatisfied dependencies).
+            namespace.constants(false).each do |child_name|
+              namespace.const_get(child_name)
+            rescue StandardError
+              nil
+            end
+
+            @eager_loaded_namespaces[namespace_name] = true
+          end
+        end
+      end
+      private_class_method :ensure_namespace_eager_loaded
 
       def initialize(name, type, options = {})
         skip_validation = options.fetch(:skip_validation, false)
@@ -643,6 +698,13 @@ module Lutaml
           return resolved_type.new(value)
         end
 
+        # A plain scalar for a mapped complex attribute does NOT coerce
+        # here: this method is shared with direct construction
+        # (Model.new), where an assigned String must keep verbatim
+        # (the 0.8.x contract — #1252). The scalar-coercion contract
+        # (#1228: `title: "Coll"` builds the localized title) lives
+        # solely at the format boundary — see cast_present.
+
         # Special handling for Reference types - pass the metadata
         # (the comparison is attribute-constant; memoize the verdict)
         if reference_type?
@@ -663,6 +725,80 @@ module Lutaml
 
       def hash_type?
         type == Lutaml::Model::Type::Hash
+      end
+
+      # Whether the attribute's polymorphic list admits this value as a
+      # listed scalar member: a Type::Value member is a scalar shape (and
+      # admits arrays of scalars; the :array symbol admits arrays too).
+      # A list of model classes only does not admit scalars (#1292).
+      def polymorphic_scalar_member?(value)
+        list = @options[:polymorphic]
+        return false unless list.is_a?(::Array)
+
+        scalar_member = list.any? do |member|
+          member.is_a?(Class) && member < Type::Value
+        end
+        return false unless scalar_member
+        return false if value.is_a?(::Hash) || value.is_a?(Serialize)
+        return true unless value.is_a?(::Array)
+
+        list.include?(:array) ||
+          value.all? { |item| !item.is_a?(::Hash) && !item.is_a?(Serialize) }
+      end
+
+      # Whether the list admits this Array on a singular attribute: a list
+      # with a scalar member admits an Array of members — scalars and model
+      # instances alike — each item taking its own lane (#1292).
+      def polymorphic_member_array?(value)
+        value.is_a?(Array) && value.none?(Hash) &&
+          has_polymorphic_list? &&
+          options[:polymorphic].any? { |member| member.is_a?(Class) && member < Type::Value }
+      end
+
+      # The listed member type that owns this value: the first Value
+      # member whose cast preserves the value's class, falling back to
+      # the first Value member. The probe only runs on the rare
+      # polymorphic-scalar path.
+      def polymorphic_member_type_for(value)
+        members = @options[:polymorphic].select do |member|
+          member.is_a?(Class) && member < Type::Value
+        end
+        members.find { |member| member.cast(value).class == value.class } ||
+          members.first
+      end
+
+      # The attribute a plain scalar coerces onto for a Serializable
+      # type (#1228): the whole-value `map to: :content` form (a
+      # content/root mapping whose sole target is a scalar attribute)
+      # or the keyed rule named "content".
+      def scalar_content_attribute_for(resolved_type)
+        %i[key_value yaml json hash].each do |format|
+          mapping = begin
+            resolved_type.mappings_for(format)
+          rescue StandardError
+            nil
+          end
+          next unless mapping
+
+          # Whole-value form: `map to: :content` (no wire key) — the
+          # collection-item coercion contract.
+          whole = Array(mapping.mappings).find do |rule|
+            rule.name.nil? && rule.to && !rule.delegate
+          end
+          if whole
+            target_attr = resolved_type.attributes[whole.to]
+            return whole.to if target_attr && !target_attr.collection?
+          end
+
+          # Keyed form: the rule named "content".
+          Array(mapping.mappings).each do |rule|
+            next unless rule.name == "content"
+
+            target_attr = resolved_type.attributes[rule.to]
+            return rule.to if target_attr && !target_attr.collection?
+          end
+        end
+        nil
       end
 
       def setter
@@ -888,7 +1024,7 @@ instance_object = nil)
         end
         return true unless options[:polymorphic]
 
-        valid_polymorphic_type?(value, resolved_type)
+        valid_polymorphic_type?(value)
       end
 
       def validate_polymorphic!(value, resolved_type)
@@ -941,7 +1077,8 @@ instance_object = nil)
 
       def valid_collection!(value, caller)
         if collection_instance?(value) && !collection? &&
-            !value_policy.whole_value?(unresolved_type)
+            !value_policy.whole_value?(unresolved_type) &&
+            !polymorphic_member_array?(value)
           raise Lutaml::Model::CollectionTrueMissingError.new(name,
                                                               caller)
         end
@@ -1097,10 +1234,49 @@ instance_object = nil)
                 "not build one (received #{casted.class})"
         end
 
+        # A polymorphic list with a scalar member (Type::String, ...)
+        # accepts a listed scalar verbatim: the member type owns the
+        # value, so the content-coercion contract below does not apply
+        # (#1292 - the declaration explicitly allows the scalar).
+        if serializable_type?(register) && polymorphic_scalar_member?(value)
+          return Type.lookup(polymorphic_member_type_for(value)).cast(value)
+        end
+
+        # The 0.8.x scalar-coercion contract (#1228): a plain string for
+        # a mapped-model attribute whose type does not own a scalar
+        # .cast coerces onto the type's `content` mapping (title:
+        # "Coll" builds the localized title with content "Coll"). A
+        # type mapping no scalar `content` cannot host the scalar —
+        # that is a junk document and raises (the group-walk junk-item
+        # contract).
+        if serializable_type?(register) && value.is_a?(::String) &&
+            !(klass.respond_to?(:cast) &&
+              klass.method(:cast).owner == klass.singleton_class)
+          content_attr = scalar_content_attribute_for(klass)
+          unless content_attr
+            raise Lutaml::Model::InvalidFormatError.new(
+              format,
+              "scalar value for '#{name}' whose type #{klass.name} " \
+              "maps no `content` attribute",
+            )
+          end
+
+          # #1311 lever 3: the child options are a per-node constant,
+          # memoized on this node's cast-options hash instead of being
+          # rebuilt (slice + merge) per attribute with a child value.
+          child_options = Serialize::DeserializationContext.child_options(
+            options, register
+          )
+          return klass.apply_mappings(
+            { content_attr => value }, format, child_options
+          )
+        end
+
         if can_serialize?(klass, value, format, options)
-          propagated = Serialize::DeserializationContext.propagate(options)
-          klass.apply_mappings(value, format,
-                               propagated.merge(register: register))
+          child_options = Serialize::DeserializationContext.child_options(
+            options, register
+          )
+          klass.apply_mappings(value, format, child_options)
         elsif needs_conversion?(klass, value)
           klass.public_send(:"from_#{format}", value)
         else
@@ -1157,6 +1333,7 @@ instance_object = nil)
 
       def process_options!
         validate_options!(@options)
+        validate_polymorphic_entries!(@options[:polymorphic])
         if union?
           @options[:union_member_types] =
             Lutaml::Model::Type::Union.validate_members!(@options[:union_member_types])
@@ -1527,14 +1704,53 @@ instance_object = nil)
               "Invalid type: #{type}, must be a Symbol, String or a Class"
       end
 
-      def valid_polymorphic_type?(value, resolved_type)
+      # Validation agrees with the serializer. A listed scalar member admits
+      # scalars and arrays of them (polymorphic_scalar_member?) and, since
+      # the nested lane takes any model instance under the declared base,
+      # model instances too; a list of model classes only restricts them to
+      # the listed classes. The old predicate compared entries to
+      # value.class (Type::String is never a String) and then demanded the
+      # declared base type, so every admitted value failed here.
+      def valid_polymorphic_type?(value)
         return value.is_a?(type) unless has_polymorphic_list?
 
-        options[:polymorphic].include?(value.class) && value.is_a?(resolved_type)
+        # A list of String names alone restricts nothing beyond the
+        # declared base: the names are never resolved (#1306).
+        return value.is_a?(type) if polymorphic_names_only?
+
+        return true if polymorphic_scalar_member?(value)
+        return false unless value.is_a?(Serialize)
+
+        list = options[:polymorphic]
+        list.any? { |member| member.is_a?(Class) && member < Type::Value } ||
+          list.any? { |entry| entry.is_a?(Class) && value.is_a?(entry) }
+      end
+
+      # Definition-time contract for the polymorphic list: an entry that can
+      # never match anything — a Symbol other than :array — fails the
+      # declaration instead of surfacing at serialization (#1292). A String
+      # is the lazy type-name form a String attribute type takes; its class
+      # may not be loaded at declaration time, so it is accepted here and
+      # the list never resolves it (#1306).
+      def validate_polymorphic_entries!(entries)
+        return unless entries.is_a?(Array)
+
+        entries.each do |entry|
+          next if entry.is_a?(Class) || entry.is_a?(String) || entry == :array
+
+          raise ArgumentError,
+                "polymorphic entry #{entry.inspect} is not a type: use a " \
+                "class or :array"
+        end
       end
 
       def has_polymorphic_list?
         options[:polymorphic]&.is_a?(Array)
+      end
+
+      def polymorphic_names_only?
+        list = options[:polymorphic]
+        list.any?(String) && list.none?(Class)
       end
     end
   end

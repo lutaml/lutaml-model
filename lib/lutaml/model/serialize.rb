@@ -6,6 +6,7 @@ module Lutaml
       # Autoload subdirectory modules
       autoload :Initialization, "#{__dir__}/serialize/initialization"
       autoload :AttributeDefinition, "#{__dir__}/serialize/attribute_definition"
+      autoload :Annotations, "#{__dir__}/serialize/annotations"
       autoload :DeserializationContext,
                "#{__dir__}/serialize/deserialization_context"
       autoload :EnumHandling, "#{__dir__}/serialize/enum_handling"
@@ -16,6 +17,7 @@ module Lutaml
       autoload :TransformationBuilder,
                "#{__dir__}/serialize/transformation_builder"
       autoload :Builder, "#{__dir__}/serialize/builder"
+      autoload :TrackingDefaultHash, "#{__dir__}/serialize/tracking_default_hash"
 
       include ComparableModel
       include Validation
@@ -60,6 +62,7 @@ module Lutaml
         include Lutaml::Model::Liquefiable::ClassMethods
         include Serialize::Initialization
         include Serialize::AttributeDefinition
+        include Serialize::Annotations
         include Serialize::EnumHandling
         include Serialize::ModelImport
         include Serialize::FormatConversion
@@ -258,6 +261,35 @@ module Lutaml
         @using_default[attribute_name] = true
       end
 
+      # The constructor-defaulted mutable-object backlink (#1272).
+      #
+      # When `.new` seeds an attribute with a MUTABLE default (a nested
+      # Serialize model or a TrackingDefaultHash), in-place mutation
+      # through the reader-returned object fires on THAT object -
+      # never on the owner - so the owner's using_default? mark
+      # survives and the entire attribute is silently dropped at
+      # serialization. The seed stamps the backlink on the default
+      # object itself (nil on every untouched instance); the single
+      # mutation entry point (record_mutation) walks it up the chain.
+      attr_accessor :__lutaml_default_owner__,
+                    :__lutaml_default_attribute_name__
+
+      # Walk the backlink chain clear of using-default marks: each hop
+      # clears its owner's mark for the attribute the object was
+      # seeded under. A seen set guards cycles (default lambdas can
+      # reference models that carry the same default).
+      def propagate_default_mutation!
+        seen = nil
+        current = self
+        while (owner = current.__lutaml_default_owner__)
+          owner.value_set_for(current.__lutaml_default_attribute_name__)
+          (seen ||= []) << current
+          current = owner
+          break if seen.include?(current)
+        end
+        nil
+      end
+
       def value_set_for(attribute_name)
         # Only allocate hash when transitioning from "all defaults" (nil)
         # Hash.new(true) ensures unset keys still return true
@@ -428,11 +460,36 @@ module Lutaml
         value = self.class.apply_value_map(value, vmap, attr)
         # Performance: Only call ensure_utf8 for string values
         value = self.class.ensure_utf8(value) if transcode_to_utf8?(value, attr)
+        if default
+          # A constructor-defaulted mutable object is mutated through
+          # its own object (#1272) - the owner's mark never sees it.
+          # Hash defaults are seeded as a tracking wrapper whose
+          # mutating faces clear the owner's mark; nested Serialize
+          # models register at the seed below (their own writers are
+          # the mutation entry point). The wrapper is re-pointed after
+          # the writer: the compiled writer's cast_value duplicates
+          # Hash subclasses back into plain Hashes.
+          wrapped = case value
+                    when Serialize::TrackingDefaultHash then value
+                    when ::Hash
+                      Serialize::TrackingDefaultHash.for(value, self, name)
+                    end
+          if wrapped && !wrapped.equal?(value)
+            public_send(self.class.instantiate_writers(lutaml_register)[name], value)
+            using_default_for(name) if default
+            instance_variable_set(:"@#{name}", wrapped)
+            return value
+          end
+        end
         # Interpolating the writer symbol allocated a String per
         # attribute per instance; the per-register writer table is
         # interned once per class.
         public_send(self.class.instantiate_writers(lutaml_register)[name], value)
         using_default_for(name) if default
+        if default && value.is_a?(Serialize)
+          value.__lutaml_default_owner__ = self
+          value.__lutaml_default_attribute_name__ = name
+        end
       end
 
       # A binary String from a non-text type holds bytes, not text:

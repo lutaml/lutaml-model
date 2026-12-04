@@ -77,8 +77,8 @@ module Lutaml
         # format_error_types conversion to InvalidFormatError) hold on
         # every adapter. The C parser reports the position inside the
         # error message ("... at line L, column C"); lift it into the
-        # structured fields. Without psych (Opal) the engine error
-        # propagates unchanged.
+        # structured fields. Without psych the engine error propagates
+        # unchanged.
         def self.syntax_error(error)
           return error unless defined?(::Psych::SyntaxError)
 

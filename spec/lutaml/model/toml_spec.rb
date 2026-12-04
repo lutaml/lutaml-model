@@ -8,19 +8,6 @@ RSpec.describe Lutaml::Model::Toml do
     it "does not eagerly register a native TOML adapter class" do
       expect(Lutaml::Model::FormatRegistry.info(:toml)[:adapter_class]).to be_nil
     end
-
-    it "does not autoload native TOML adapters on Opal" do
-      %i[TomlRbAdapter TomlibAdapter TeptrisAdapter].each do |constant_name|
-        hide_const("Lutaml::Toml::Adapter::#{constant_name}")
-      end
-
-      allow(Lutaml::Model::RuntimeCompatibility).to receive(:opal?).and_return(true)
-      load File.expand_path("../../../lib/lutaml/toml/adapter.rb", __dir__)
-
-      expect(Lutaml::Toml::Adapter.autoload?(:TomlRbAdapter)).to be_nil
-      expect(Lutaml::Toml::Adapter.autoload?(:TomlibAdapter)).to be_nil
-      expect(Lutaml::Toml::Adapter.autoload?(:TeptrisAdapter)).to be_nil
-    end
   end
 
   describe ".detect_toml_adapter" do
@@ -95,16 +82,6 @@ RSpec.describe Lutaml::Model::Toml do
     end
 
     context "when neither adapter is available" do
-      it "returns nil" do
-        expect(described_class.detect_toml_adapter).to be_nil
-      end
-    end
-
-    context "when running on Opal" do
-      before do
-        allow(Lutaml::Model::RuntimeCompatibility).to receive(:opal?).and_return(true)
-      end
-
       it "returns nil" do
         expect(described_class.detect_toml_adapter).to be_nil
       end

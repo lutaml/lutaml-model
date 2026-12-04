@@ -117,4 +117,87 @@ RSpec.describe "XSD 1.1 constructs (#1203)" do
     expect(emitted).to include("<xs:alternative")
     expect(emitted).to include('type="T"')
   end
+
+  it "maps xs:assertion on a simpleType restriction" do
+    xsd = <<~XSD
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <xs:simpleType name="num">
+          <xs:restriction base="xs:string">
+            <xs:assertion test="$value castable as xs:double"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:schema>
+    XSD
+
+    schema = Lutaml::Xml::Schema::Xsd.parse(xsd)
+    assertion = schema.simple_type.first.restriction.assertion.first
+
+    expect(assertion).not_to be_nil
+    expect(assertion.test).to eq("$value castable as xs:double")
+  end
+
+  it "keeps the xs:any wildcard on xs:openContent" do
+    xsd = <<~XSD
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <xs:complexType name="t">
+          <xs:sequence>
+            <xs:element name="a"/>
+          </xs:sequence>
+          <xs:openContent mode="interleave">
+            <xs:any namespace="http://open.example/" processContents="lax"/>
+          </xs:openContent>
+        </xs:complexType>
+      </xs:schema>
+    XSD
+
+    schema = Lutaml::Xml::Schema::Xsd.parse(xsd)
+    any = schema.complex_type.first.open_content.any
+
+    expect(any).not_to be_nil
+    expect(any.namespace).to eq("http://open.example/")
+    expect(any.process_contents).to eq("lax")
+  end
+
+  it "keeps the wildcard negation attributes on xs:any and xs:anyAttribute (#1221)" do
+    xsd = <<~XSD
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <xs:complexType name="t">
+          <xs:sequence>
+            <xs:any notQName="xs:foo ##local" processContents="lax"/>
+          </xs:sequence>
+          <xs:anyAttribute notNamespace="http://apple.com/ http://devil.com/"
+                           processContents="skip"/>
+        </xs:complexType>
+      </xs:schema>
+    XSD
+
+    schema = Lutaml::Xml::Schema::Xsd.parse(xsd)
+    complex_type = schema.complex_type.first
+
+    aggregate_failures do
+      expect(complex_type.sequence.any.first.not_qname).to eq("xs:foo ##local")
+      expect(complex_type.any_attribute.not_namespace)
+        .to eq("http://apple.com/ http://devil.com/")
+    end
+  end
+
+  it "round-trips the wildcard negation attributes through to_xml (#1221)" do
+    xsd = <<~XSD
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <xs:complexType name="t">
+          <xs:sequence>
+            <xs:any notQName="##targetNamespace" processContents="lax"/>
+          </xs:sequence>
+          <xs:anyAttribute notNamespace="##local" processContents="skip"/>
+        </xs:complexType>
+      </xs:schema>
+    XSD
+
+    out = Lutaml::Xml::Schema::Xsd.parse(xsd).to_xml
+
+    aggregate_failures do
+      expect(out).to include('notQName="##targetNamespace"')
+      expect(out).to include('notNamespace="##local"')
+    end
+  end
 end

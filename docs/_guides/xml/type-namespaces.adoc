@@ -958,7 +958,7 @@ As of Session 197 (2026-01-01), Type namespace handling follows the "Dumb Adapte
 
 This architecture ensures:
 
-* **Consistency**: Same logic across all adapters (Nokogiri, Oga, Ox)
+* **Consistency**: Same logic across all adapters (Nokogiri, Ox)
 * **Testability**: Planning and rendering can be tested independently
 * **Maintainability**: Type namespace features added in one place only
 * **No Duplication**: xmlns filtering prevents redundant declarations

@@ -283,7 +283,7 @@ Configure XML adapter before use:
 ----
 # Add this to your initialization code
 Lutaml::Model::Config.configure do |config|
-  config.xml_adapter_type = :nokogiri  # or :ox, :oga
+  config.xml_adapter_type = :nokogiri  # or :ox
 end
 ----
 
@@ -782,10 +782,6 @@ Lutaml::Model::Config.configure do |config|
   config.xml_adapter_type = :nokogiri
 end
 
-# Oga is pure Ruby (slowest but no native deps)
-Lutaml::Model::Config.configure do |config|
-  config.xml_adapter_type = :oga
-end
 ----
 
 === Large memory usage
@@ -904,10 +900,6 @@ Install required gem:
 # For Ox
 gem install ox
 # or add to Gemfile: gem 'ox'
-
-# For Oga
-gem install oga
-# or add to Gemfile: gem 'oga'
 
 # Nokogiri usually already installed
 gem install nokogiri

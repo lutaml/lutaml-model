@@ -215,6 +215,10 @@ RSpec.describe AddressPersonSpec do
     end
 
     it "serializes to XML with a collection of persons" do
+      # leptris drops xmlns="" on no-namespace children of a
+      # default-namespaced parent (leptris/leptris#2294).
+      skip "leptris/leptris#2294" if Lutaml::Xml.moxml_engine == :leptris
+
       expected_xml = <<~XML
         <Address>
           <Country>USA</Country>
@@ -339,6 +343,10 @@ RSpec.describe AddressPersonSpec do
     end
 
     it "serializes to XML" do
+      # leptris drops xmlns="" on no-namespace children of a
+      # default-namespaced parent (leptris/leptris#2294).
+      skip "leptris/leptris#2294" if Lutaml::Xml.moxml_engine == :leptris
+
       expect(model.to_xml).to be_xml_equivalent_to(xml)
     end
 

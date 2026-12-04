@@ -723,15 +723,14 @@ end
 
 * **Ox**: Fastest, use for performance-critical applications
 * **Nokogiri**: Most compatible, good balance
-* **Oga**: Pure Ruby, use when no native extensions allowed
-* **REXML**: Pure Ruby (bundled with Ruby), Opal-compatible
+* **REXML**: Pure Ruby (bundled with Ruby)
 
 **Configure once:**
 
 [source,ruby]
 ----
 Lutaml::Model::Config.configure do |config|
-  config.xml_adapter_type = :ox  # or :nokogiri, :oga
+  config.xml_adapter_type = :ox  # or :nokogiri
 end
 ----
 

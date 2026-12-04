@@ -13,7 +13,7 @@ module Lutaml
         # Moxml (the closed #1183 leak).
         #
         # The block receives the Moxml::Builder and drives it with
-        # the same method_missing tag DSL the Nokogiri/Oga wrappers
+        # the same method_missing tag DSL the Nokogiri wrapper
         # expose: tag(attrs) { ... } closures, symbol or string
         # attribute keys, xmlns handled as a namespace declaration.
         class Moxml
@@ -21,7 +21,7 @@ module Lutaml
 
           def initialize(options = {}, &block)
             encoding = options[:encoding] || "UTF-8"
-            backend = Lutaml::Model::Config.xml_adapter_type || :nokogiri
+            backend = Lutaml::Xml.moxml_engine
             @context = ::Moxml.new(backend)
             @builder = ::Moxml::Builder.new(@context)
             # Nokogiri's Builder emits the declaration when an

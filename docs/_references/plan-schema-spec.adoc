@@ -1,0 +1,355 @@
+= lutaml-model-rs plan schema — requirements specification
+
+Status: **draft 1** for review (maintainer + #1033 card owner).
+Sources of record: the shipped machinery this spec extracts — the
+key-value compiled plans (`lib/lutaml/key_value/transform.rb`,
+`kv_group_plan`/`build_kv_group_plan`/`kv_group_build`), the XML plan
+fast path (`lib/lutaml/xml/leptris/plan_compiler.rb`,
+`plan_serializer.rb`, `native_emission.rb`, `plan_hydrator.rb`), the
+construction seam (`lib/lutaml/model/serialize/initialization.rb`,
+`allocate_for_walk`), and the #1033 portable declaration form
+(`portable-exact-json-v1`).
+
+== Endgame and purpose
+
+The lutaml-model endgame mirrors the leptris project's multi-language
+structure: **lutaml-model-rs**, a Rust crate carrying declarations,
+compiled plans, and parse/hydrate/emit for the formats; and
+**lutaml-model-rb**, the Ruby gem, which keeps the DSL, the object
+model, and the public API, and binds to lutaml-model-rs over the
+established native-engine seam.
+
+The plan schema specified here is the wire surface the crate consumes:
+a serializable, versioned per-class descriptor of how to hydrate and
+emit documents for a model, compiled from the model's declarations.
+The Rust engine executes plans natively; Ruby receives hydrated models
+and hosts the API.
+
+This spec exists because the hot-path evidence names exactly what the
+plan must carry precomputed. On the KV lane, 61% of the per-attribute
+hydration cost is Ruby cast-resolution machinery (measured: setter
+chain 18.45 µs/attribute vs direct `Type.cast` 7.18 µs, 20k
+iterations, ruby 4.0.7; see the #1158 investigation) — machinery a
+native plan executor eliminates by carrying per-row types and casts in
+the plan.
+
+== Architecture ladder
+
+----
+Ruby DSL declarations
+  └─→ #1033 portable declarations (portable-exact-json-v1, pinned)
+        └─→ compiled plans (this schema; versioned with the portable form)
+              ├─→ lutaml-model-rs   (native execution: hydrate + emit)
+              ├─→ TypeScript realization
+              └─→ lutaml-model-rb fallback (compiled maps over the
+                    setter chain; the no-engine path, already shipped
+                    as kv_group_plan + the interpretive walk)
+----
+
+One declaration source, three consumers. The plan format **derives
+from the portable declaration form** and is versioned with it — it is
+never a separately invented Ruby-side wire, which would fork the
+declaration surface the #1033 contract pins.
+
+== The seam (how Ruby and the crate meet)
+
+The binding follows the shipped leptris pattern, which is the
+compatibility contract for the whole seam:
+
+- **Capability floor**: the Ruby gem declares a minimum engine version
+  (`MIN_LEPTRIS_VERSION` is the precedent — `lib/lutaml/xml/leptris.rb`).
+  Bundles resolving an older crate keep the Ruby path; they never see
+  plans the engine cannot parse.
+- **Lazy plan compilation**: plans compile at first parse of a class
+  (`kv_group_plan` memoizes per `(class, format, register, context
+  generation)`); the context-generation key retires stale plans when
+  registers reset.
+- **Compatibility gating**: a `plan_path_compatible?`-style probe per
+  lane decides engine-vs-fallback per parse. A half-initialized or
+  incapable engine must never flip lane selection with process load
+  order.
+- **Interpretive fallback**: shapes the plan cannot express
+  (<<gates>>) ride the Ruby path unchanged. The fallback is permanent,
+  not transitional — it is also the correctness reference the engine
+  is conformance-tested against.
+
+== Drop-in contract for existing user gems
+
+The endgame is a **drop-in**: every existing downstream gem —
+relaton, glossarist, metanorma, unitsml, the whole dependent matrix —
+receives the Rust benefits with **zero changes on their side**: no
+gemspec additions, no Gemfile edits, no configuration, no API
+migration, no version-line changes (the `~> 0.8` floors continue).
+Five contract lines make that true:
+
+1. *Distribution*: lutaml-model-rs ships as precompiled platform
+   gems across the supported matrix (the leptris distribution
+   model), and lutaml-model-rb declares it as a gemspec dependency —
+   installing lutaml-model installs the engine. Checksum manifests
+   are complete for every platform (the frozen-install CHECKSUMS
+   lesson from the metanorma-docker builds). Today the native
+   engines arrive by optional probe (`Utils.safe_load`) — only
+   bundles that happen to carry them benefit; that pattern is the
+   transition state, not the endgame.
+2. *Activation*: zero-config and default-on. Presence plus the
+   capability floor plus the per-lane plan-compatibility probe decide
+   engine-vs-fallback automatically. No environment variables, no
+   `Config` calls required by user gems (the yeptris env-var removal
+   is the precedent — lane selection is centralized, never keyed on
+   the environment).
+3. *Failure containment*: an engine abort falls back per-parse to the
+   Ruby path with a warning — the #1243 native-emission abort
+   precedent — with a strict escape hatch for debugging only. A
+   broken engine can never break a user gem; worst case is the Ruby
+   path.
+4. *Equivalence*: byte parity between lanes is a **release gate**.
+   The dependent-tests matrix gains an engine-on/engine-off A/B leg
+   running the downstream gems' suites; identical outputs (the
+   leptris byte-parity precedent for the dump lane). Lane parity is
+   verified per release against the real dependent corpora, not
+   asserted.
+5. *Version surfaces*: user gems never change. Plan-format versions,
+   engine floors, and coverage growth evolve entirely inside the
+   lutaml-model-rb ↔ lutaml-model-rs pair.
+
+== Plan wire schema
+
+=== Envelope
+
+----
+{
+  "plan_version": <int>,            // this schema's version
+  "format": "json" | "yaml" | "xml" | "toml" | "hash",
+  "model": <portable model id>,     // the #1033 model identity
+  "register": <register id | null>,
+  "rows": [ <row>... ],             // declaration order
+  "unmapped": <unmapped row | null>
+}
+----
+
+`plan_version` and the crate's own minimum-version floor evolve
+independently; the Ruby side refuses to hand a plan to an engine below
+the floor and falls back instead.
+
+=== Row kinds (key-value lane; extracted from `build_kv_group_plan`)
+
+Each row is the compiled form of one mapping rule:
+
+[cols="1,2,3"]
+|===
+| kind | carries | hydration duty
+
+| `scalar` | wire name, attribute name, portable type id, collection flag | engine casts the value natively; Ruby receives the cast value
+| `model` | wire name, attribute name, nested plan ref, child register | engine recursively hydrates through the nested plan
+| `child_map` | wire name, attribute name, compiled child-map plan (child mappings, wire names, paths, keys-only flag, child attr type) | engine performs the compiled `translate_mappings` per child key
+| `unmapped` | target attribute, claimed-key set | engine collects unclaimed document keys into the target (merge semantics per `kv_group_build`)
+|===
+
+The in-memory precedent for this tuple is the shipped row shape
+`[rule, attr, kind, type, child_rows, child_register, discriminator,
+absent_action]`. The seventh slot is the child's class-level
+discriminator rule (`polymorphic_map:`) for `model` rows, resolved per
+document; the eighth is the compiled absent-key action (<<absent>>).
+The wire form replaces the Ruby object references (rule, attr, type,
+class) with portable identifiers.
+
+The plan graph is a graph, not a tree. A recursive model graph — a tree
+whose nodes reference their own type, directly or through other model
+types — compiles as a self-referential plan: the `model` row's nested
+plan reference may be the enclosing plan. The wire form therefore
+identifies each plan and references plans by identifier; it never
+expands a nested plan inline, which would be unbounded for a tree shape
+(#1297). A plan compile session commits its plans only when the
+outermost build succeeds, so a plan that references rows an incomplete
+outer build never finished is never published.
+
+=== Row kinds (XML lane; extracted from the shipped kinds)
+
+The XML lane's compiled kinds are already enumerated in code
+(`PlanSerializer::SERIALIZABLE_KINDS`): `scalar`, `collection_native`,
+`collection_cb`, `nested`, `ordered_deferred`, `raw`, `content`,
+`content_deferred`. The wire schema adopts this vocabulary. Shapes the
+XML lane already routes away from the plan lane — namespaced spellings
+that are instance-dependent, wildcard rows, raw fragments and callback
+shapes that are not ops-expressible — are **refusal gates**
+(<<gates>>), not wire surface.
+
+=== Type identity and casts
+
+- Scalar rows carry a **portable type id** drawn from the #1033
+  builtin registry (`string`, `integer`, `float`, `decimal`,
+  `boolean`, `date`, ...). The crate implements the casts natively;
+  the exact-value spellings follow the `portable-exact-json-v1` rules
+  (decimal strings for big integers/decimals, canonical float wire,
+  signed zero preserved).
+- Custom `Type::Value` subclasses are a **refusal gate** unless the
+  caller supplies type bindings (the #1033 `Materialization`
+  `type_bindings` pattern). The engine never guesses a custom cast.
+- The cast contract is the setter chain's semantics under the plan
+  gates (<<gates>>): for every gate-satisfying row, native
+  `type.cast(v)` is equivalent to `cast_value` — this equivalence is
+  what made the plan gates the correct cast-precondition set.
+
+[[absent]]
+=== Absent keys and defaults
+
+Present-key detection uses the absent-vs-nil distinction the compiled
+walk makes (`fetch` with a sentinel; present-nil values read as nil).
+Each row carries a compiled **absent action**, decided at plan compile
+from the attribute definition (#1311):
+
+- `set`: assign the attribute's default through its writer — nil when
+  it has none — exactly as the walk's absent path does. Scalar rows and
+  model rows without a default take this action; the implicit
+  empty-collection default (`lazy_collection_default?`) does too,
+  because its value is provably the collection itself, so the writer
+  receives the same argument either way.
+- `skip`: do nothing. A child-map rule with no default owns this
+  action: the walk returns before assigning, leaving the constructor
+  seed in place.
+- `walk`: route the row through the interpretive absent path. Explicit
+  defaults on model-valued and child-map rules take it, because whether
+  a proc default materializes a document the rule must translate is not
+  a per-class constant. Runtime value-map overrides (`nil:`, `empty:`,
+  `omitted:`) also force it for every absent row of the node.
+
+The plan therefore carries the absent outcome for the proven shapes
+natively; the interpretive path remains the correctness reference for
+`walk` rows.
+
+=== Emission (Ruby → engine)
+
+Emission plans mirror the hydration rows with the serialization
+policies attached (render policies per the `render_nil` table:
+omit/`as_nil`/`as_empty`/`as_blank`; ordered content from
+`element_order` with the OrderReconciler contract; content runs;
+CDATA). The XML lane's not-ops-expressible list is a hard refusal
+boundary: multi-spelling rows, wildcard rows, raw/callback shapes ride
+the Ruby serializer. KV emission reuses the row kinds with the
+`model_to_data` merge semantics (unmapped-merge on serialize).
+
+== Hydration return contract
+
+The engine returns, per plan: hydrated row values (cast scalars, model
+graphs for `model`/`child_map` rows, collected unclaimed keys), the
+absent-rule set, and child instances needing parent/root wiring. Ruby
+performs the construction through the existing seam —
+`allocate_for_walk` for standard classes, the real constructor for
+custom-initialize classes (the shipped custom-initialize fallback in
+`initialization.rb`) — then applies setters, parent/root links, and
+unmapped merges exactly as `kv_group_build` does today. The
+Ruby-visible object graph, validation surface, and error classes are
+byte-for-byte the fallback's.
+
+Executor contract (the reference the crate's executor mirrors): the
+plan runs on an explicit frame stack, one frame per model under
+construction, so hydration depth is bound by the heap and never by the
+VM stack (#1297). Children complete before the parent instance is
+constructed; siblings hydrate in row order and collection items in
+document order; each child is linked to its parent, and to its root
+when it has none, once the parent instance exists. The frame's instance
+is allocated through the compiled walk seed (`init_walk_state`); a
+class with its own `initialize` runs that constructor body against the
+seed with the generic attribute walk stood down (the #1059 contract),
+so constructor-internal state and the generated defaults are identical
+to the fallback's. A child shape the plan does not cover unwinds the
+whole build to the fallback, which owns that shape's semantics and
+errors.
+
+Parse errors: the engine raises the strict-parse contract (the
+`strict:` kwarg lineage — malformed input is a format error, never a
+best-effort tree), mapped to `Lutaml::Model::InvalidFormatError` at
+the seam.
+
+== Register and context model
+
+- Rows carry the **child register** where the child plan was built
+  under it (`Register.resolve_for_child` — the #876 contract);
+  rebuilding the resolution per row per document is the cost the
+  shipped plan already removed (TODO.perf 14).
+- Plan caches key on context generation; the wire schema's `register`
+  field is the resolution root. The engine is stateless between
+  calls; all per-class state lives in the plan.
+
+[[gates]]
+== Gates and refusal table
+
+Every eligibility predicate in `build_kv_group_plan` is a contract
+line: the plan covers it, or the shape refuses to the fallback. The
+current refusal set (extracted verbatim from the shipped gates):
+
+multiple-mapping spellings; delegate rules; custom deserialize
+methods; raw and root mappings; `when_attribute` partitions;
+polymorphic rows (hash or flag); declared range collections;
+polymorphic/union/custom-collection attributes; registered type
+substitutions; derived attributes; whole-value policy types;
+custom-from-probe types; non-`Serialize` child types for child-map
+rows; singular targets for child maps; unmappable child attributes;
+non-Hash values where a Hash is required (runtime refusal, walk owns
+the error); XML: instance-dependent namespaced spellings, wildcards,
+raw/callback shapes, ordered models without `element_order`.
+
+Refusal is per-model (the whole model goes interpretive, as today) —
+never per-value silently. The refusal table is versioned with the
+plan: a coverage card ships with its gate changes and the floor bump.
+
+== Versioning and conformance
+
+- `plan_version` bumps only for wire-shape changes; gate/coverage
+  growth rides the engine floor.
+- Conformance: the crate is tested against the fallback's observable
+  behavior on the plan-eligible corpus (the #1033 conformance harness
+  extends here; the refusal corpora — `r2_refusals.json`,
+  `float_vectors.json` — are the boundary fixtures).
+- The Ruby gem ships the golden plan fixtures for the corpus (compiled
+  plans checked in as test artifacts), so wire drift breaks CI in
+  both languages.
+
+== Derivation from #1033 portable declarations
+
+The plan compiler consumes the portable declaration form and emits the
+plan; the compilation is deterministic and version-locked to the
+portable form (the #1033 contract discipline: rebakes are deliberate
+and changelog-named). The two coverage sets are aligned but NOT
+identical, and neither contains the other: the portable form's
+refusals (custom methods, delegates, unions, keyed/root mappings)
+overlap the plan gates, and the portable form also ACCEPTS shapes the
+plan refuses — discriminator (`when_attribute`) rules are portable
+expression but plan-refused — so shapes portable accepts may still
+ride the Ruby fallback. Equally, the plan accepts child-map
+collections whose exact VALUE spelling the portable value-writer
+refuses; that is a value-layer refusal and does not constrain plans,
+which the engine consumes directly. The engine's coverage grows
+toward the portable form's full expressiveness, card by card, with
+the gates table as the ledger.
+
+[[open]]
+== Resolutions (decided, with rationale)
+
+1. *Defaults placement*: the absent action ships compiled per row
+   (#1311) — `set` rows assign the default through the writer, `skip`
+   rows leave the constructor seed, `walk` rows keep the interpretive
+   absent path. Rationale: the fallback remains the correctness
+   reference for the shapes whose outcome is not a per-class constant,
+   while the common shapes no longer pay a full rule-pipeline walk per
+   absent key — on the 3MB expressir wire those walks were ~three
+   quarters of the lane's samples. Engine-side default application
+   consumes the same per-row action rather than re-deriving it.
+2. *Custom type bindings*: accepted. Custom `Type::Value` subclasses
+   ride the `Materialization` `type_bindings` pattern at plan level;
+   unbound subclasses refuse to the fallback. Rationale: refusing
+   them permanently would wall custom types off from the engine
+   forever, and #1033's import direction already established the
+   bindings pattern — mirroring it costs nothing and composes.
+3. *KV emission ops*: hydration first. The plan schema covers
+   hydration initially; KV emission ops are a follow-up card only if
+   the measured emission profile justifies them. Rationale: the 61%
+   is on hydration (`from_*`); KV emission has no equivalent
+   measurement yet — build against evidence, not symmetry.
+4. *Engine consolidation*: coexistence behind the same seam.
+   leptris and yeptris already support Rust and keep their shipping
+   lanes; lutaml-model-rs grows its lanes and consolidation happens
+   organically per lane as it matures. Rationale: the seam pattern
+   (capability floor, gating, fallback) is lane-local by design, so
+   consolidation needs no up-front decision — each lane flips when
+   its native execution is conformance-green.

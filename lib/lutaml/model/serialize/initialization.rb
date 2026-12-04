@@ -518,17 +518,27 @@ module Lutaml
         def allocate_for_walk(register = nil)
           register_id = extract_register_id(register)
           ensure_imports!(register_id) if finalized? && deferred_imports_pending?(register_id)
-          # Classes with their own initialize set up internal state the
-          # compiled seed cannot know about (SchemaRepository's
-          # @parsed_schemas/@namespace_registry/@type_index): construct
-          # through the real constructor for them, exactly as the walk
-          # did before the compiled seed existed, register included. The
-          # seed stays the fast path for classes using the standard
-          # initializer.
-          return new(lutaml_register: register) if constructs_through_initialize?
-
           instance = allocate
           instance.init_walk_state(register_id)
+          return instance unless constructs_through_initialize?
+
+          # Classes with their own initialize set up internal state the
+          # compiled seed cannot know about (SchemaRepository's
+          # @parsed_schemas/@namespace_registry/@type_index): their
+          # constructor body still has to run. Run it against the
+          # compiled walk seed with the generic attribute walk stood
+          # down — the #1059 contract allocate_for_deserialization has
+          # used since the deserialization constructor landed: the walk
+          # only re-materializes state the seed already wrote, and on
+          # expression-model trees (75 classes, every node overriding
+          # initialize for parent wiring) that walk was half of the
+          # whole hydration cost (#1311). The register rides the call
+          # exactly as `new(lutaml_register:)` passed it: a constructor
+          # that tells a blank construction from a caller's by the
+          # keyword sees the same call either way.
+          instance.lutaml_constructor_seeded = true
+          instance.send(:initialize, lutaml_register: register_id)
+          instance.lutaml_constructor_seeded = nil
           instance
         end
 
@@ -667,10 +677,29 @@ module Lutaml
               value = if Lutaml::Model::Utils.uninitialized?(default)
                         nil
                       else
-                        attr.cast_value(default, register_id)
+                        casted = attr.cast_value(default, register_id)
+                        case casted
+                        when Serialize::TrackingDefaultHash
+                          casted
+                        when ::Hash
+                          Serialize::TrackingDefaultHash.for(
+                            casted, instance, name
+                          )
+                        else
+                          casted
+                        end
                       end
               instance.public_send(writers[name], value)
               instance.using_default_for(name)
+              # A mutable default handed to the consumer is mutated
+              # through its own object (#1272) - the owner's mark never
+              # sees it. Register the wiring so the mutation entry
+              # point (record_mutation) can clear the owner's mark;
+              # Hash defaults carry the tracking wrapper above.
+              if value.is_a?(Serialize)
+                value.__lutaml_default_owner__ = instance
+                value.__lutaml_default_attribute_name__ = name
+              end
             end
           end
           reserved = (attrs.key?(:lutaml_register) ? 1 : 0) +

@@ -32,16 +32,13 @@ module Lutaml
         # Adapters on the deprecation path. moxml is the only supported
         # XML facade going forward, and its default engine (Nokogiri,
         # with the leptris native engine preferred when present) is the
-        # supported lane; the pure-Ruby REXML and Oga engines remain
-        # loadable but select for the last time in the 0.8 line.
+        # supported lane; the pure-Ruby REXML engine remains loadable
+        # but selects for the last time in the 0.8 line.
         DEPRECATED_ADAPTERS = {
           %i[xml rexml] => "the REXML engine is deprecated; moxml's " \
                            "default engine (Nokogiri, or the leptris " \
                            "native engine when present) is the supported " \
                            "XML lane",
-          %i[xml oga] => "the Oga engine is deprecated; moxml's default " \
-                         "engine (Nokogiri, or the leptris native engine " \
-                         "when present) is the supported XML lane",
         }.freeze
 
         # --- Resolution ---
@@ -99,13 +96,32 @@ module Lutaml
         # Set the adapter type for a format (validates and loads).
         #
         # @param format [Symbol] the format name
-        # @param type_name [Symbol] the adapter type name (:nokogiri, :ox, etc.)
-        # @return [Class] the loaded adapter class
+        # @param type_name [Symbol, nil] the adapter type name (:nokogiri,
+        #   :ox, etc.); nil restores the unset/default delegate form
+        #   (#1234) — the documented save/restore contract writes the
+        #   saved reader value back, and that value is nil when no pin
+        #   was set
+        # @return [Class, void] the loaded adapter class, nothing for nil
         def set_adapter_type(format, type_name)
+          return unset_adapter_type(format) if type_name.nil?
+
           type_name = type_name.to_sym
           validate!(format, type_name)
           configured_types[format] = type_name
           resolved[format] = load_adapter(format, type_name)
+        end
+
+        # Clear a format's adapter pin (#1224): the configured type and
+        # the resolved class both drop, restoring the selection ladder —
+        # explicit configuration falls back to auto-detection (moxml's
+        # runtime answer) and then the metadata default. A consumer can
+        # undo another gem's process-wide pin through this supported
+        # call instead of fighting it.
+        def unset_adapter_type(format)
+          configured_types.delete(format)
+          resolved.delete(format)
+          detected_types.delete(format)
+          detected_formats.delete(format)
         end
 
         # Store a pre-resolved adapter class for a format.
@@ -275,12 +291,8 @@ module Lutaml
           end
 
           # Default key-value adapter loading
-          adapter_path = if Lutaml::Model.opal?
-                           "lutaml/key_value/adapter/#{adapter}/#{type}"
-                         else
-                           File.join(File.dirname(__FILE__), "../key_value/adapter",
-                                     adapter, type)
-                         end
+          adapter_path = File.join(File.dirname(__FILE__), "../key_value/adapter",
+                                   adapter, type)
           require adapter_path
         rescue LoadError => e
           # Chain the cause so a missing engine gem is named, not masked.
@@ -433,7 +445,6 @@ module Lutaml
         # instead of a clean standard-lane parse (#978).
         def detect_yeptris_kv_adapter(format)
           default = metadata.dig(format, :default)
-          return default if Lutaml::Model.opal?
           return default unless Utils.safe_load("yeptris", :Yeptris)
 
           load_adapter(format, :yeptris).available? ? :yeptris : default
@@ -442,7 +453,7 @@ module Lutaml
         # Detect available XML adapter.
         #
         # Delegates to moxml which is the authority on XML adapter
-        # availability and platform constraints (Opal, MRI, etc.).
+        # availability and platform constraints.
         #
         # @return [Symbol] adapter type name
         def detect_xml_adapter
@@ -453,8 +464,6 @@ module Lutaml
         #
         # @return [Symbol, nil] :teptris, :tomlib, :toml_rb, or nil
         def detect_toml_adapter
-          return nil if Lutaml::Model.opal?
-
           # teptris 0.2.12+ parses ~3x and dumps ~8x faster than
           # tomlib and ships prebuilts for every platform (mingw-ucrt
           # restored in 0.2.4+) — native TOML on Windows retires the

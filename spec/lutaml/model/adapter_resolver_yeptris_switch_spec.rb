@@ -51,8 +51,6 @@ RSpec.describe "yeptris engine preference" do
   end
 
   def yeptris_engine_available?
-    return false if RUBY_ENGINE == "opal"
-
     Lutaml::Model::Utils.safe_load("yeptris", :Yeptris)
   end
 

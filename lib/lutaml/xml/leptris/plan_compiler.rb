@@ -388,8 +388,7 @@ module Lutaml
             # on the theme docx). The tree is complete here; freeze
             # now.
             begin
-              # Lazy: the Opal boot loads this file, and leptris is a
-              # native gem there — the require only belongs on the
+              # Lazy: the leptris require only belongs on the
               # engines-enabled path.
               require "leptris/xml/descriptor"
               descriptor = ::Leptris::XML::Descriptor.build(**tree)

@@ -17,8 +17,6 @@ module Lutaml
       Transform = ::Lutaml::Toml::Adapter::Transform
 
       def self.detect_toml_adapter
-        return nil if Lutaml::Model.opal?
-
         # teptris 0.2.12+ parses ~3x and dumps ~8x faster than tomlib
         # and ships prebuilts for every platform (mingw-ucrt restored
         # in 0.2.4+) — native TOML on Windows retires the tomlib

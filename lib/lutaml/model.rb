@@ -263,18 +263,9 @@ module Lutaml
       @configuration = nil
     end
 
-    # Convenience accessors for runtime/platform detection.
-    # Delegates to RuntimeCompatibility so call sites can write
-    # `Lutaml::Model.opal?` (or `Model.opal?` inside the namespace)
-    # instead of the long `Lutaml::Model::RuntimeCompatibility.opal?`.
-    def self.opal?
-      RuntimeCompatibility.opal?
-    end
-
-    def self.native?
-      RuntimeCompatibility.native?
-    end
-
+    # Platform detection, delegated to RuntimeCompatibility so call sites
+    # can write `Lutaml::Model.windows?` (or `Model.windows?` inside the
+    # namespace).
     def self.windows?
       RuntimeCompatibility.windows?
     end
@@ -300,10 +291,3 @@ require "#{__dir__}/xml/format"
 # Builder must be prepended AFTER XML so its initialize runs first
 # (Builder -> XML InstanceMethods -> Serialize)
 Lutaml::Model::Serialize.prepend(Lutaml::Model::Serialize::Builder)
-
-# Opal does not propagate a module prepended into an already-included
-# module to classes that included it earlier (see lib/lutaml/xml/format.rb).
-# Serializable included Serialize at boot, so Builder goes onto it directly.
-if Lutaml::Model.opal?
-  Lutaml::Model::Serializable.prepend(Lutaml::Model::Serialize::Builder)
-end

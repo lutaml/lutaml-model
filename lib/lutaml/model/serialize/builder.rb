@@ -123,6 +123,7 @@ module Lutaml
         # @return [Object] the passed value
         def record_mutation(attribute_name, value = nil)
           @__mutated_after_parse__ = true
+          propagate_default_mutation!
           return value unless @__order_tracking__
 
           track_order(attribute_name, value, nil)
@@ -144,6 +145,7 @@ module Lutaml
         # @return [Object] the passed value
         def record_mutation_collection(attribute_name, value)
           @__mutated_after_parse__ = true
+          propagate_default_mutation!
           return value unless @__order_tracking__
           return value if value.nil? || Lutaml::Model::Utils.uninitialized?(value)
 

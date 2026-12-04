@@ -16,40 +16,31 @@ module Lutaml
       # rules — attribute, derived/valid flags, and #765 group-skip —
       # keyed on the mapping's finalize version so late changes rebuild.
       # The loop body used to re-derive these per parsed instance.
-      # Concurrent::Map under threaded MRI, plain Hash under Opal
-      # (Concurrent is unavailable there); class identity keys either.
+      # Concurrent::Map; class identity keys.
       # Concurrent is required here (not at boot) so its first load never
       # happens inside RubyGems' unresolved-tree resolution (see
       # TransformationRegistry#initialize).
-      RULE_RECORDS = if Lutaml::Model.opal?
-                       {}
-                     else
-                       Lutaml::Model::RuntimeCompatibility
-                         .require_native("concurrent")
-                       Concurrent::Map.new # rubocop:disable Lint/HashCompareByIdentity
-                     end
+      RULE_RECORDS = begin
+        Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
+        Concurrent::Map.new # rubocop:disable Lint/HashCompareByIdentity
+      end
 
       # Namespaced rule name -> [local_name, rule_uri]. Pure string
       # splitting, deterministic per spelling, shared across parses.
-      # Concurrent::Map under threaded MRI, plain Hash under Opal.
-      NAMESPACED_NAME_PARTS = if Lutaml::Model.opal?
-                                {}
-                              else
-                                Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
-                                Concurrent::Map.new
-                              end
+      NAMESPACED_NAME_PARTS = begin
+        Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
+        Concurrent::Map.new
+      end
 
       # Rule name -> its local suffix after the last colon. The
       # cross-namespace fallback probes this suffix per rule name per
       # child per element (11M substring mints on a 2M-node parse);
       # the suffix is static per spelling, so it is shared here with
       # the same backing as NAMESPACED_NAME_PARTS.
-      RULE_LOCAL_NAMES = if Lutaml::Model.opal?
-                           {}
-                         else
-                           Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
-                           Concurrent::Map.new
-                         end
+      RULE_LOCAL_NAMES = begin
+        Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
+        Concurrent::Map.new
+      end
       include NestedCollectionAttribute
 
       # Performance: Frozen empty hash to reduce allocations
@@ -337,6 +328,13 @@ module Lutaml
             ec.each do |child|
               child_names_set.add(child.namespaced_name)
               child_names_set.add(child.unprefixed_name)
+              # URI-qualified spelling: prefix-independent exact matching
+              # against the rule's URI-form namespaced name — derived
+              # models bind per schema unit while instances spell
+              # arbitrary prefixes (#1212).
+              if (c_uri = child.namespace_uri)
+                child_names_set.add("#{c_uri}:#{child.unprefixed_name}")
+              end
             end
           end
         end
@@ -948,7 +946,6 @@ _effective_register)
       def decode_html_entities_value(value, enabled)
         return value if value.nil? || !value.is_a?(String)
         return value unless enabled
-        return value if Lutaml::Model.opal?
 
         Lutaml::Xml::HtmlEntities.decode(value)
       end
@@ -964,7 +961,7 @@ _effective_register)
         version = mapping&.rule_records_version.to_i
         per_class = RULE_RECORDS[model_class.object_id] # rubocop:disable Lint/HashCompareByIdentity
         unless per_class
-          per_class = Lutaml::Model.opal? ? {} : Concurrent::Map.new
+          per_class = Concurrent::Map.new
           RULE_RECORDS[model_class.object_id] = per_class # rubocop:disable Lint/HashCompareByIdentity
         end
         cached = per_class[register]
@@ -1285,6 +1282,18 @@ _effective_register)
           # This handles the case where elements have prefixed names but are in blank namespace
           # e.g., <GML:ApplicationSchema xmlns=""> should match the rule expecting GML namespace
           child_ns_prefix = child.namespace_prefix
+          # The element declaration lives in the DECLARING model's
+          # namespace (XSD: an element's namespace is its declaring
+          # schema's), even when the rule's spelling follows the
+          # referenced type's namespace unit (b:Limit-type rules spell
+          # the type's target namespace). Accept the parent-bound
+          # spelling by (URI, local) so XmlCompiler-derived children
+          # parse identically on every lane (#1212).
+          if child_uri && child.unprefixed_name == rule_name_str
+            parent_ns_class = session.xml_mapping&.namespace_class
+            parent_uri = parent_ns_class&.uri
+            next true if parent_uri && child_uri == parent_uri
+          end
           # Match by prefix AND local name to avoid matching unrelated elements
           # with the same namespace prefix (e.g., xsd:attributeGroup should not
           # match a rule for xsd:attribute)

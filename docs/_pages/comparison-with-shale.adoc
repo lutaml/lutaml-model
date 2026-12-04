@@ -53,7 +53,7 @@ A migration guide from Shale to Lutaml::Model is provided at link:../migrations/
 |
 
 | Adapter support
-| XML (Nokogiri, Ox, Oga), YAML, JSON (JSON, MultiJson), TOML (Toml-rb, Tomlib)
+| XML (Nokogiri, Ox), YAML, JSON (JSON, MultiJson), TOML (Toml-rb, Tomlib)
 | XML (Nokogiri, Ox), YAML, JSON (JSON, MultiJson), TOML (Toml-rb, Tomlib), CSV
 | Lutaml::Model does not support CSV.
 

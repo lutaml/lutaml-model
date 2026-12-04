@@ -13,11 +13,7 @@ module Lutaml
       # @param _adapter [String] the adapter format name ("yamls")
       # @param type [String] the normalized type name (e.g., "yeptris_adapter")
       def self.load_adapter_file(_adapter, type)
-        adapter_path = if Lutaml::Model.opal?
-                         "lutaml/yamls/adapter/#{type}"
-                       else
-                         File.join(File.dirname(__FILE__), "adapter", type)
-                       end
+        adapter_path = File.join(File.dirname(__FILE__), "adapter", type)
         require adapter_path
       rescue LoadError => e
         raise Lutaml::Model::UnknownAdapterTypeError.new("yamls", type),

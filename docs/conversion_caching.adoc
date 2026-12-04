@@ -131,7 +131,7 @@ lives elsewhere); non-`Hash` options (e.g. the generator state objects Ruby's
 JSON/YAML protocols pass); instance graphs `Marshal` cannot digest — notably,
 instances parsed from XML retain native parser nodes for round-trip fidelity
 and therefore skip serialization caching (programmatically built instances
-cache fully); and any environment without native `Marshal`/`Digest` (Opal).
+cache fully); and any environment without native `Marshal`/`Digest`.
 
 Invalidation:: Entirely the store's concern — TTL, eviction, persistence, and
 clearing belong to the backend you configured. If you mutate a register's

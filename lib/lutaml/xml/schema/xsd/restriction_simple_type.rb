@@ -5,6 +5,8 @@ module Lutaml
     module Schema
       module Xsd
         class RestrictionSimpleType < Base
+          include VcConditionalAttributes
+
           attribute :id, :string
           attribute :base, :string
           attribute :annotation, :annotation
@@ -21,6 +23,10 @@ module Lutaml
                                                 initialize_empty: true
           attribute :total_digits, :total_digits, collection: true,
                                                   initialize_empty: true
+          attribute :min_scale, :min_scale, collection: true,
+                                            initialize_empty: true
+          attribute :max_scale, :max_scale, collection: true,
+                                            initialize_empty: true
           attribute :max_exclusive, :max_exclusive, collection: true,
                                                     initialize_empty: true
           attribute :min_exclusive, :min_exclusive, collection: true,
@@ -31,6 +37,8 @@ module Lutaml
                                                     initialize_empty: true
           attribute :fraction_digits, :fraction_digits, collection: true,
                                                         initialize_empty: true
+          attribute :assertion, :assert, collection: true,
+                                         initialize_empty: true
 
           xml do
             element "restriction"
@@ -48,11 +56,15 @@ module Lutaml
             map_element :simple_type, to: :simple_type
             map_element :enumeration, to: :enumeration
             map_element :totalDigits, to: :total_digits
+            map_vc_attributes
+            map_element :minScale, to: :min_scale
+            map_element :maxScale, to: :max_scale
             map_element :maxExclusive, to: :max_exclusive
             map_element :minExclusive, to: :min_exclusive
             map_element :maxInclusive, to: :max_inclusive
             map_element :minInclusive, to: :min_inclusive
             map_element :fractionDigits, to: :fraction_digits
+            map_element :assertion, to: :assertion
           end
 
           Lutaml::Xml::Schema::Xsd.register_model(self,

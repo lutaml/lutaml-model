@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "concurrent" unless RUBY_ENGINE == "opal"
+require "concurrent"
 
 module Lutaml
   module Xml
@@ -9,7 +9,7 @@ module Lutaml
     # Backs the `validate_xml_with` class macro (issue #264). Routing is
     # engine-agnostic through moxml (#1184): schemas compile and validate
     # on the CONFIGURED engine — `Moxml::XSD.supported?` answers without
-    # raising, and engines without a validator (ox, oga, rexml) fall back
+    # raising, and engines without a validator (ox, rexml) fall back
     # to the historical Nokogiri path, keeping its requirement error when
     # the gem is absent. The leptris engine carries a validator.
     #
@@ -24,8 +24,8 @@ module Lutaml
     # Not to be confused with Schema::Xsd::SchemaValidator, which checks
     # that an XSD document itself is well-formed XSD.
     module XsdValidator
-      @schemas = ::Concurrent::Map.new unless RUBY_ENGINE == "opal"
-      @nokogiri_schemas = ::Concurrent::Map.new unless RUBY_ENGINE == "opal"
+      @schemas = ::Concurrent::Map.new
+      @nokogiri_schemas = ::Concurrent::Map.new
 
       # @param xml [String] an XML document
       # @param schema_paths [Array<String>] paths to XSD schema files
@@ -33,13 +33,6 @@ module Lutaml
       def self.validate(xml, schema_paths)
         paths = Array(schema_paths)
         return [] if paths.empty?
-
-        if RUBY_ENGINE == "opal"
-          raise NotImplementedError,
-                "XSD schema validation (validate_xml_with) requires an " \
-                "XML engine with schema validation, which is not " \
-                "available under Opal."
-        end
 
         if engine_supports_xsd?
           document = context.parse(xml, strict: true)
@@ -71,7 +64,7 @@ module Lutaml
       # configured type, whose FIXED_ADAPTER_TYPE sentinel is internal
       # and must never reach Moxml (the closed #1183 leak).
       def self.backend
-        Lutaml::Model::Config.xml_adapter_type || :nokogiri
+        Lutaml::Xml.moxml_engine
       end
 
       def self.engine_supports_xsd?

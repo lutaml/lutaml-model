@@ -203,8 +203,9 @@ module Lutaml
         # This supports the new namespace_definitions approach where each element only
         # stores its own declarations, and child elements inherit from parent
         #
-        # NOTE: Not cached here because Oga::Element#initialize calls this before
-        # super() sets @parent_document, which would cache an incorrect empty result.
+        # NOTE: Not cached here because an engine element's initialize calls
+        # this before super() sets @parent_document, which would cache an
+        # incorrect empty result.
         # The hot path (namespaced_name) is cached separately.
         if @namespaces&.any?
           @namespaces

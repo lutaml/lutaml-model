@@ -565,7 +565,6 @@ RSpec.describe Lutaml::Model::Serializable do
         xml: {
           nokogiri: "<<<<name>John Doe</name>",
           ox: "<<<<name>John Doe</name>",
-          oga: '<person xmlns="http://example.com" xmlns="http://another.com"><name>John Doe</name></person>',
           rexml: "<root><tag></root>",
         },
         json: {
@@ -608,7 +607,6 @@ RSpec.describe Lutaml::Model::Serializable do
     describe "invalid format handling for XML" do
       it_behaves_like "invalid format error", :xml, :nokogiri, :from_xml, :xml
       it_behaves_like "invalid format error", :xml, :ox, :from_xml, :xml
-      it_behaves_like "invalid format error", :xml, :oga, :from_xml, :xml
       it_behaves_like "invalid format error", :xml, :rexml, :from_xml, :xml
     end
 

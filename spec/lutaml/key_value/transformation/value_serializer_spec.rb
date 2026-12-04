@@ -208,13 +208,16 @@ RSpec.describe Lutaml::KeyValue::Transformation::ValueSerializer do
     end
   end
 
-  # Helper method to build a mock rule
+  # A real compiled rule: the serializer's plan reads the rule's option
+  # hash (value map, when_attribute), which a bare double never carries.
   def build_rule(attribute_type:, attribute_name: :test,
-child_transformation: nil)
-    double("CompiledRule",
-           attribute_type: attribute_type,
-           attribute_name: attribute_name,
-           child_transformation: child_transformation,
-           collection?: false)
+                 child_transformation: nil)
+    Lutaml::Model::CompiledRule.new(
+      attribute_name: attribute_name,
+      serialized_name: attribute_name.to_s,
+      attribute_type: attribute_type,
+      child_transformation: child_transformation,
+      mapping_type: :key_value,
+    )
   end
 end

@@ -4,7 +4,7 @@ require "spec_helper"
 
 RSpec.describe Lutaml::Xml::Schema::Builder do
   # issue #1184: schema generation rides the CONFIGURED engine through
-  # the moxml layer. The dedicated Nokogiri/Oga wrappers keep their
+  # the moxml layer. The dedicated Nokogiri wrapper keeps its
   # lanes; every other engine (ox, leptris, rexml) generates through
   # the Moxml wrapper instead of silently substituting Nokogiri.
 

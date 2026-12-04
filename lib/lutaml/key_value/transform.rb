@@ -42,8 +42,15 @@ module Lutaml
         # lutaml-model#88: nil unless the mapping partitions a wire key
         # with when_attribute rules — the common case pays one scan.
         partition = kv_partition(rules)
+        # #1311 lever 3: parent/root are the same for every rule of one
+        # node, so one cast-options hash serves the whole rule walk and
+        # carries the memoized propagated child options across its
+        # child-valued attributes.
+        cast_options = { lutaml_parent: instance,
+                         lutaml_root: instance.lutaml_root || instance }
         rules.each do |rule|
-          process_mapping_rule(data, instance, format, rule, options, partition)
+          process_mapping_rule(data, instance, format, rule, options,
+                               partition, cast_options)
         end
         collect_unmapped_keys(data, instance, mappings, rules)
 
@@ -152,21 +159,17 @@ module Lutaml
       # ---- TODO.max-perf/37: group-then-instantiate fast path ----
 
       # [model class, format, register] -> rows or false (ineligible).
-      # Rows: [[rule, attr, kind, child_rows]] with kind :scalar or
-      # :model; child_rows is the child model's own row set. Cycle-safe:
-      # an in-progress model resolves false, so self-referential models
-      # take the interpretive walk.
-      # Concurrent::Map under threaded MRI, plain Hash under Opal
-      # (Concurrent is unavailable there) — the RULE_RECORDS pattern.
+      # Rows: [[rule, attr, kind, child_rows, child_register]] with kind
+      # :scalar, :model, :child_map or :unmapped; child_rows is the child
+      # model's own row set. A recursive model graph compiles as a
+      # self-referential plan: child_rows may be the plan itself.
+      # Concurrent::Map — the RULE_RECORDS pattern.
       # Writes are idempotent (the same deterministic plan is computed),
       # so a lost race costs a duplicate build, never a wrong value.
-      KV_GROUP_PLANS = if Lutaml::Model.opal?
-                         {}
-                       else
-                         Lutaml::Model::RuntimeCompatibility
-                           .require_native("concurrent")
-                         Concurrent::Map.new
-                       end
+      KV_GROUP_PLANS = begin
+        Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
+        Concurrent::Map.new
+      end
 
       # [model class, register, format, generation] -> { rule => plan }.
       # Class-level, generation-retired: the whole dispatch table for a
@@ -176,13 +179,10 @@ module Lutaml
       # node (~12 predicate calls plus a key array per rule per node;
       # 154k+154k allocations per heroku.json parse). Same
       # idempotent-write pattern as KV_GROUP_PLANS.
-      KV_WALK_PLANS = if Lutaml::Model.opal?
-                        {}
-                      else
-                        Lutaml::Model::RuntimeCompatibility
-                          .require_native("concurrent")
-                        Concurrent::Map.new
-                      end
+      KV_WALK_PLANS = begin
+        Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
+        Concurrent::Map.new
+      end
 
       def self.kv_group_plan(model_class, format, register)
         # Context generation: specs (and apps) reset registers between
@@ -193,24 +193,43 @@ module Lutaml
         plan = KV_GROUP_PLANS[key]
         return plan unless plan.nil?
 
-        # Cycle detection rides a THREAD-LOCAL recursion stack: a shared
-        # in-progress set races (a concurrent same-key build would cache
-        # false permanently), and the stack is per-build by definition.
-        # The false at the cycle point is NOT cached — the outermost
-        # build completes and caches the model's real verdict.
-        stack = (Thread.current[:kv_group_plan_stack] ||= [])
-        return false if stack.include?(key)
+        # A recursive model graph (a tree: the model references itself,
+        # directly or through other models) compiles as a
+        # self-referential plan: the build in progress publishes its row
+        # list to the builds it spawns, so the cycle point references
+        # the same rows instead of refusing the model (#1297). Both the
+        # publication and the session's results are thread-local: a
+        # concurrent build never sees them, and a session commits only
+        # when its outermost build succeeds — an inner plan referencing
+        # rows a failed outer build never finished must not survive.
+        building = (Thread.current[:kv_group_plan_building] ||= {})
+        return building[key] if building.key?(key)
 
-        stack.push(key)
+        rows = []
+        building[key] = rows
         begin
-          KV_GROUP_PLANS[key] = build_kv_group_plan(model_class, format,
-                                                    register)
+          built = build_kv_group_plan(model_class, format, register, rows)
+          (Thread.current[:kv_group_plan_session] ||= []) << [key, built]
         ensure
-          stack.pop
+          building.delete(key)
+          if building.empty?
+            session = Thread.current[:kv_group_plan_session]
+            Thread.current[:kv_group_plan_session] = nil
+            # Only the outermost verdict decides: an inner plan that
+            # completed references the outer rows, so a failed outer
+            # build (false, an exception) commits nothing at all. A
+            # concurrent build that committed first keeps its plan.
+            if built
+              session&.each do |built_key, result|
+                KV_GROUP_PLANS[built_key] = result unless KV_GROUP_PLANS.key?(built_key)
+              end
+            end
+          end
         end
+        built
       end
 
-      def self.build_kv_group_plan(model_class, format, register)
+      def self.build_kv_group_plan(model_class, format, register, rows = [])
         return false unless model_class.is_a?(Class) &&
           model_class.include?(Lutaml::Model::Serialize)
 
@@ -229,8 +248,6 @@ module Lutaml
                 "map_unmapped target :#{unmapped_target} is not a " \
                 "declared attribute of #{model_class}"
         end
-        rows = nil
-        claimed = nil
         mapping.mappings(register).each do |rule|
           eligible = !rule.name.nil? && !rule.multiple_mappings? &&
             rule.delegate.nil? &&
@@ -254,10 +271,18 @@ module Lutaml
           # dispatch and registered type substitutions own their cast
           # (the per-rule walk threads them through cast options).
           return false if attr.collection? && attr.collection.is_a?(Range)
-          return false if attr.polymorphic? || attr.union? ||
-            attr.custom_collection?
+          return false if attr.union? || attr.custom_collection?
 
           type = attr.type(register)
+          # A polymorphic VALUE attribute (a model-typed attribute whose
+          # concrete class the walk resolves) owns its cast on the walk.
+          # A polymorphic_class flag on a SCALAR attribute marks the
+          # class's discriminator (`_class`): it is a plain scalar here —
+          # with or without the map on this rule, exactly as the walk
+          # reads it — and the concrete child class comes from each
+          # document at build time (kv_group_child_class).
+          return false if attr.polymorphic? &&
+            !(type.is_a?(Class) && type < Lutaml::Model::Type::Value)
           return false if Lutaml::Model::GlobalContext.context(register)
             .substitution_for(type).any?
 
@@ -274,8 +299,8 @@ module Lutaml
                                                   rule.hash_mappings)
             return false unless child_plan
 
-            rows ||= []
-            rows << [rule, attr, :child_map, child_plan, nil, nil]
+            rows << [rule, attr, :child_map, child_plan, nil, nil, nil,
+                     kv_absent_action(attr, :child_map)]
             next
           end
 
@@ -285,16 +310,20 @@ module Lutaml
             child_rows = kv_group_plan(type, format, child_register)
             return false unless child_rows
 
-            rows ||= []
             # child_register rides the row: the plan was BUILT under it,
             # and rebuilding the resolution per model row per document
-            # cost a Concurrent::Map hop each time (TODO.perf 14).
-            rows << [rule, attr, :model, type, child_rows, child_register]
+            # cost a Concurrent::Map hop each time (TODO.perf 14). The
+            # seventh slot is the child's class-level discriminator rule
+            # (polymorphic_map:), if any: the concrete class comes from
+            # each document, so these rows serve the fallthrough case.
+            poly = type.mappings_for(format, child_register)&.polymorphic_mapping
+            rows << [rule, attr, :model, type, child_rows, child_register, poly,
+                     kv_absent_action(attr, :model)]
           elsif type.is_a?(Class) && type < Lutaml::Model::Type::Value &&
               !attr.value_policy.whole_value?(type) &&
               !Lutaml::Model::Attribute.custom_from_probe?(type)
-            rows ||= []
-            rows << [rule, attr, :scalar, nil, nil, nil]
+            rows << [rule, attr, :scalar, nil, nil, nil, nil,
+                     kv_absent_action(attr, :scalar)]
           else
             return false
           end
@@ -305,11 +334,57 @@ module Lutaml
             Array(rule.name).each { |name| claimed[name.to_s] = true } if rule.name
           end
           claimed.freeze
-          (rows ||= []) << [nil, nil, :unmapped, unmapped_target, claimed,
-                            nil]
+          rows << [nil, nil, :unmapped, unmapped_target, claimed, nil, nil, nil]
         end
         # No eligible rows at all (empty mapping) — nothing to gain.
-        rows
+        rows.empty? ? nil : rows
+      end
+
+      # The absent-key outcome of a plan row, compiled once (#1311):
+      # the walk assigns the attribute's default through its writer —
+      # nil when the attribute has none — except for a child-map rule
+      # with no default, where it returns before assigning. The implicit
+      # empty-collection default is the one proc default whose value is
+      # provably the collection itself, so the writer sees the same
+      # argument either way. Explicit defaults on model-valued and
+      # child-map rules keep the walk: whether a proc default materializes
+      # a document the rule must translate is not a per-class constant.
+      def self.kv_absent_action(attr, kind)
+        case kind
+        when :scalar
+          :set
+        when :model, :child_map
+          return :set if attr.default_kind == :none
+          return :set if attr.lazy_collection_default?
+
+          :walk
+        else
+          :walk
+        end
+      end
+
+      # The concrete class behind a :model row whose declared type carries
+      # a class-level discriminator (polymorphic_map:), read from one
+      # document the way resolve_polymorphic reads it — the discriminator
+      # key, the map entry, Object.const_get — with an entry that resolves
+      # to the declared type itself falling through to the row's own rows.
+      # Returns [class, rows, register]: the concrete class hydrates through
+      # its own cached plan; nil when that plan is ineligible, so the node
+      # takes the walk (which owns the error for a missing discriminator).
+      def self.kv_group_child_class(type, rows, poly, doc, format, register)
+        key = doc[poly.name]
+        klass_name = key && poly.polymorphic_map[key]
+        return nil unless klass_name
+
+        klass = Object.const_get(klass_name)
+        return [type, rows, register] if klass == type
+
+        klass_register = Lutaml::Model::Register.resolve_for_child(klass,
+                                                                  register)
+        klass_rows = kv_group_plan(klass, format, klass_register)
+        return nil unless klass_rows
+
+        [klass, klass_rows, klass_register]
       end
 
       # Class-level twin of the walk's child-map compile: the registry
@@ -338,30 +413,150 @@ child_mappings)
         nil
       end
 
+      # One model under construction by the explicit-stack group build:
+      # its row scan, the positional values collected so far and the
+      # child frame it needs next. One frame per nesting level, reused
+      # across siblings, so hydration depth is bound by the heap rather
+      # than the VM stack (#1297).
+      GroupBuildFrame = ::Struct.new(
+        :transform, :rows, :doc, :format, :register, :options,
+        :slots, :children, :absent, :unmapped, :index,
+        :pending_index, :pending_items, :pending_cursor, :pending_built,
+        :request_transform, :request_rows, :request_register, :request_doc,
+        :instance
+      ) do
+        def start(transform, rows, doc, format, register, options)
+          self.transform = transform
+          self.rows = rows
+          self.doc = doc
+          self.format = format
+          self.register = register
+          self.options = options
+          # Positional values, not per-row [name, value] pairs: rows are
+          # a fixed per-class list, so the writer to apply lives at the
+          # row's index and the pair arrays were the lane's biggest
+          # allocation (~6 arrays per node on hydrate-heavy corpora).
+          self.slots = Array.new(rows.size, MISSING)
+          # Lazy: the scalar hot path never pushes a child; the shared
+          # wiring pass tolerates nil.
+          self.children = nil
+          # Lazy: the present-key hot path never pushes, and this runs
+          # once per hydrated model instance.
+          self.absent = nil
+          self.unmapped = nil
+          self.index = 0
+          clear_pending
+          self.instance = nil
+          self
+        end
+
+        # A :model row hydrates through child frames, one per document:
+        # singular rows have a single pending item.
+        def begin_pending(row_index, items, transform, rows, register)
+          self.pending_index = row_index
+          self.pending_items = items
+          self.pending_cursor = 0
+          self.pending_built = []
+          self.request_transform = transform
+          self.request_rows = rows
+          self.request_register = register
+        end
+
+        def pending?
+          !pending_items.nil?
+        end
+
+        def pending_remaining?
+          pending_cursor < pending_items.size
+        end
+
+        # The next child document, or nil for a shape the plan does not
+        # cover (a non-Hash item where a model was expected).
+        def next_child_document
+          item = pending_items[pending_cursor]
+          item.is_a?(::Hash) ? item : nil
+        end
+
+        # A finished child joins the row being hydrated; the row's value
+        # slot is written once its last child is in.
+        def deliver(child)
+          pending_built << child
+          (self.children ||= []) << child
+          self.pending_cursor += 1
+          complete_pending! unless pending_remaining?
+        end
+
+        def complete_pending!
+          collection = rows[pending_index][1].collection?
+          slots[pending_index] = collection ? pending_built : pending_built.first
+          clear_pending
+        end
+
+        def clear_pending
+          self.pending_index = nil
+          self.pending_items = nil
+          self.pending_cursor = 0
+          self.pending_built = nil
+        end
+      end
+
       # Build values bottom-up, then ONE instance per model: present
       # keys through the casting setters, ABSENT rules through the real
       # per-rule walk (their extractor/defaults/sentinel semantics are
       # the walk's own — reproducing them here would fork them). The
       # per-rule walk is eliminated exactly for the present-key hot
-      # path. Returns nil (caller falls back) on any shape the plan
-      # does not cover, e.g. a non-Hash item where a model was expected.
+      # path. Children hydrate through frames on an explicit stack, not
+      # recursion: depth is not bound by the VM stack (#1297). Returns
+      # nil (caller falls back) on any shape the plan does not cover,
+      # e.g. a non-Hash item where a model was expected.
       def kv_group_build(rows, doc, format, register, options)
-        # Positional values, not per-row [name, value] pairs: rows are a
-        # fixed per-class list, so the writer to apply lives at the row's
-        # index and the pair arrays were the lane's biggest allocation
-        # (~6 arrays per node on hydrate-heavy corpora).
-        values = Array.new(rows.size, MISSING)
-        # Lazy: the scalar hot path never pushes a child; the shared
-        # wiring pass tolerates nil.
-        children = nil
-        # Lazy: the present-key hot path never pushes, and this runs
-        # once per hydrated model instance.
-        absent = nil
-        unmapped = nil
-        i = 0
-        rows.each do |rule, attr, kind, type, child_rows, child_register|
+        frames = []
+        frame = GroupBuildFrame.new.start(self, rows, doc, format, register,
+                                          options)
+        frames << frame
+        loop do
+          # Each frame is stepped by its own transform, so the walk's
+          # private per-rule machinery stays private.
+          case frame.transform.kv_frame_step(frame)
+          when :child
+            # The request rides the frame being stepped; read it before
+            # the new frame takes the loop variable.
+            child = frames[frames.size] ||= GroupBuildFrame.new
+            frame = child.start(frame.request_transform, frame.request_rows,
+                                frame.request_doc, format,
+                                frame.request_register, options)
+          when :fallback
+            return nil
+          else
+            instance = frame.instance
+            frames.pop
+            return instance if frames.empty?
+
+            frame = frames.last
+            frame.deliver(instance)
+          end
+        end
+      end
+
+      # Advances a frame one step: the next child frame it needs
+      # (:child), the finished instance (:done), or a shape the plan does
+      # not cover (:fallback).
+      def kv_frame_step(frame)
+        if frame.pending?
+          if frame.pending_remaining?
+            return request_child(frame)
+          end
+
+          frame.complete_pending!
+        end
+        rows = frame.rows
+        i = frame.index
+        while i < rows.size
+          row = rows[i]
+          rule = row[0]
+          kind = row[2]
           if kind == :unmapped
-            unmapped = [type, child_rows]
+            frame.unmapped = [row[3], row[4]]
             i += 1
             next
           end
@@ -369,9 +564,9 @@ child_mappings)
           # One hash pass per row: fetch with a sentinel distinguishes
           # absent keys from present-nil values (both read as nil), so
           # the separate string_or_symbol_key? probe goes away.
-          v = Lutaml::Model::Utils.fetch_str_or_sym(doc, rule.name, MISSING)
+          v = Lutaml::Model::Utils.fetch_str_or_sym(frame.doc, rule.name, MISSING)
           if v.equal?(MISSING)
-            (absent ||= []) << rule
+            (frame.absent ||= []) << row
             i += 1
             next
           end
@@ -383,89 +578,108 @@ child_mappings)
             # parent/root wiring rides the shared children pass. A
             # non-Hash value falls back to the walk, which owns that
             # error.
-            return nil unless v.is_a?(::Hash)
+            return :fallback unless v.is_a?(::Hash)
 
-            built = []
-            keys_only = type.keys_only && v.values.all?(::Hash)
-            v.each do |child_key, child_value|
-              child_hash = {}
-              type.child_mappings.each_key do |attr_name|
-                child_hash[type.wire_names[attr_name]] =
-                  extract_compiled_child_value(type.paths[attr_name],
-                                               child_key, child_value)
-              end
-              child_hash.update(child_value) if keys_only
-              built << self.class.data_to_model(type.attr_type,
-child_hash, format, { mappings: type.child_rules })
-            end
-            values[i] = built
-            (children ||= []).concat(built)
+            frame.slots[i] = kv_build_child_map(row[3], v, frame.format)
+            (frame.children ||= []).concat(frame.slots[i])
             i += 1
             next
           end
 
           if kind == :scalar
-            values[i] = v
+            frame.slots[i] = v
             i += 1
             next
           end
 
-          if attr.collection?
-            # A present-but-nil collection reaches the per-rule walk,
-            # which owns the sentinel interplay for that edge
-            # (render_nil :as_empty semantics).
-            return nil if v.nil?
+          # A present-but-nil collection reaches the per-rule walk,
+          # which owns the sentinel interplay for that edge
+          # (render_nil :as_empty semantics).
+          return :fallback if row[1].collection? && v.nil?
 
-            items = v.is_a?(::Array) ? v : [v]
-            built = []
-            items.each do |item|
-              return nil unless item.is_a?(::Hash)
-
-              child = self.class.kv_group_instance(type, child_rows, item,
-                                                   format, child_register,
-                                                   options)
-              return nil if child.nil?
-
-              built << child
-            end
-            values[i] = built
-            (children ||= []).concat(built)
-          else
-            return nil unless v.is_a?(::Hash)
-
-            child = self.class.kv_group_instance(type, child_rows, v,
-                                                 format, child_register,
-                                                 options)
-            return nil if child.nil?
-
-            values[i] = child
-            (children ||= []) << child
-          end
-          i += 1
+          items = if row[1].collection?
+                    v.is_a?(::Array) ? v : [v]
+                  else
+                    [v]
+                  end
+          frame.index = i + 1
+          frame.begin_pending(i, items,
+                              self.class.cached_transform(row[3], row[5]),
+                              row[4], row[5])
+          return request_child(frame)
         end
-        instance = model_class.allocate_for_walk(register)
+        frame.index = i
+        frame.instance = kv_finalize_frame(frame)
+        :done
+      end
+
+      private
+
+      # :child when the frame's pending row has a document the plan
+      # covers, :fallback otherwise. A :model row whose declared type
+      # carries a class-level discriminator (polymorphic_map:, the seventh
+      # slot) resolves the concrete class from EACH document, so the
+      # frame's request follows the document, not the row.
+      def request_child(frame)
+        document = frame.next_child_document
+        return :fallback unless document
+
+        row = frame.rows[frame.pending_index]
+        if (poly = row[6])
+          resolved = self.class.kv_group_child_class(row[3], row[4], poly,
+                                                     document, frame.format,
+                                                     row[5])
+          return :fallback unless resolved
+
+          frame.request_transform = self.class.cached_transform(resolved[0],
+                                                                resolved[2])
+          frame.request_rows = resolved[1]
+          frame.request_register = resolved[2]
+        end
+        frame.request_doc = document
+        :child
+      end
+
+      def kv_build_child_map(plan, value, format)
+        built = []
+        keys_only = plan.keys_only && value.values.all?(::Hash)
+        value.each do |child_key, child_value|
+          child_hash = {}
+          plan.child_mappings.each_key do |attr_name|
+            child_hash[plan.wire_names[attr_name]] =
+              extract_compiled_child_value(plan.paths[attr_name],
+                                           child_key, child_value)
+          end
+          child_hash.update(child_value) if keys_only
+          built << self.class.data_to_model(plan.attr_type, child_hash,
+                                            format, { mappings: plan.child_rules })
+        end
+        built
+      end
+
+      def kv_finalize_frame(frame)
+        instance = model_class.allocate_for_walk(frame.register)
+        values = frame.slots
         i = 0
         # Index access, not block-parameter splat: `*_rest` re-sliced a
         # fresh Array per row per instance (the walk's largest our-side
         # allocation line on the synthetic KV corpus).
-        rows.each do |row|
+        frame.rows.each do |row|
           v = values[i]
           i += 1
           next if v.equal?(MISSING) || row[2] == :unmapped
 
           instance.public_send(row[0].kv_setter, v)
         end
-        absent&.each do |rule|
-          process_mapping_rule(doc, instance, format, rule, options, nil)
-        end
-        children&.each do |child|
+        kv_apply_absent(frame, instance)
+        frame.children&.each do |child|
           child.lutaml_parent = instance
           child.lutaml_root ||= instance.lutaml_root || instance
         end
-        if unmapped
-          target, claimed = unmapped
+        if frame.unmapped
+          target, claimed = frame.unmapped
           extras = nil
-          doc.each do |key, value|
+          frame.doc.each do |key, value|
             next if claimed.key?(key.to_s)
 
             (extras ||= {})[key] = value
@@ -479,15 +693,34 @@ child_hash, format, { mappings: type.child_rules })
         instance
       end
 
-      def self.kv_group_instance(model_class, rows, doc, format, register,
-options)
-        # cached_transform is per (class, register); format rides the
-        # call, not the cache.
-        cached_transform(model_class, register)
-          .kv_group_build(rows, doc, format, register, options)
-      end
+      # Absent keys through the compiled per-row action (#1311) instead
+      # of the per-rule walk: on the expressir corpus the absent walks
+      # were ~three quarters of the lane's samples. A :set row assigns
+      # the attribute's default exactly as the walk would — the
+      # DEFAULT_VALUE_MAP sends the omitted sentinel to nil, and the
+      # writer casts and marks the value set; :skip leaves the constructor
+      # seed (child-map rules with no default). Runtime value-map
+      # overrides keep the walk: their outcome is not a per-class
+      # constant.
+      def kv_apply_absent(frame, instance)
+        return unless frame.absent
 
-      private
+        overrides = frame.options[:nil] || frame.options[:empty] ||
+          frame.options[:omitted]
+        frame.absent.each do |row|
+          rule = row[0]
+          action = overrides ? :walk : row[7]
+          case action
+          when :set
+            value = row[1].default_value(frame.register, instance)
+            value = nil if Lutaml::Model::Utils.uninitialized?(value)
+            instance.public_send(rule.kv_setter, value)
+          when :walk
+            process_mapping_rule(frame.doc, instance, frame.format, rule,
+                                 frame.options, nil)
+          end
+        end
+      end
 
       def process_rule!(instance, rule, hash, format, _mappings, options)
         return handle_delegate(instance, rule, hash, format) if rule.delegate
@@ -856,7 +1089,7 @@ options)
       end
 
       def process_mapping_rule(doc, instance, format, rule, options = {},
-partition = nil)
+partition = nil, cast_options = nil)
         plans = walk_plans_for(format)
         plan = plans[rule] ||= build_walk_plan(format, rule)
         kind = plan.kind
@@ -913,7 +1146,7 @@ partition = nil)
                 end
         unless kind == :hash_map
           value = cast_value(value, attr, format, rule,
-                             instance)
+                             instance, cast_options)
         end
 
         # Range errors stay eager here. The over-count error only fires when the
@@ -1150,12 +1383,20 @@ partition = nil)
         end
       end
 
-      def cast_value(value, attr, format, rule, instance)
-        cast_options = rule.polymorphic ? { polymorphic: rule.polymorphic } : {}
-        cast_options[:lutaml_parent] = instance if instance
-        if instance
-          cast_options[:lutaml_root] =
-            (instance.lutaml_root || instance)
+      def cast_value(value, attr, format, rule, instance, cast_options = nil)
+        # #1311 lever 3: the node's shared cast-options hash replaces the
+        # per-rule allocation; the rule's polymorphic list must not leak
+        # into siblings, so it rides a copy.
+        unless cast_options
+          cast_options = {}
+          cast_options[:lutaml_parent] = instance if instance
+          if instance
+            cast_options[:lutaml_root] =
+              (instance.lutaml_root || instance)
+          end
+        end
+        if rule.polymorphic
+          cast_options = cast_options.merge(polymorphic: rule.polymorphic)
         end
         attr.cast(value, format, lutaml_register, cast_options)
       end

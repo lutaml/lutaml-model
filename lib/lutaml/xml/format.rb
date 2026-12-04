@@ -10,15 +10,6 @@
 # XML requires moxml for parsing
 require "moxml"
 
-# Under Opal, moxml's autoloads don't fire (Opal ignores autoload).
-# Pull in the eager-load boot that ships at lib/compat/opal/moxml_boot.rb
-# so Moxml::Adapter::{Oga,Rexml} etc. are actually defined. Without
-# this, `Config.adapter = :oga` later fails with
-# `NameError: uninitialized constant Moxml::Adapter::Oga`.
-if Lutaml::Model.opal?
-  require "moxml_boot"
-end
-
 module Lutaml
   module Xml
     autoload :HtmlEntities, "#{__dir__}/html_entities"
@@ -86,6 +77,23 @@ module Lutaml
     # @return [Symbol] the configured XML adapter type (:nokogiri, :ox, etc.)
     def self.adapter_type
       Lutaml::Model::Config.xml_adapter_type
+    end
+
+    # The moxml ENGINE matching the current configuration.
+    #
+    # The configured xml adapter type names a LANE (:moxml is the
+    # deferred lane); the engine Moxml deploys underneath comes from
+    # Moxml::Config's own default. Schema/builder surfaces that
+    # construct Moxml contexts directly must ask here, not at
+    # Config.xml_adapter_type, whose lane value is not a valid Moxml
+    # adapter name (#1224).
+    #
+    # @return [Symbol] a Moxml adapter name (:nokogiri, :leptris, ...)
+    def self.moxml_engine
+      type = Lutaml::Model::Config.xml_adapter_type
+      return Moxml::Config.default.adapter_name if type.nil? || type == :moxml
+
+      type
     end
 
     # Autoload core classes
@@ -160,16 +168,6 @@ module Lutaml
     autoload :TypeNamespace, "#{__dir__}/type_namespace"
     autoload :TransformationSupport, "#{__dir__}/transformation_support"
     autoload :SharedDsl, "#{__dir__}/shared_dsl"
-
-    autoload :Oga, "#{__dir__}/oga"
-    autoload :Rexml, "#{__dir__}/rexml"
-    Lutaml::Model::RuntimeCompatibility.autoload_native(
-      self,
-      NokogiriElement: "#{__dir__}/nokogiri/element",
-      Nokogiri: "#{__dir__}/nokogiri",
-      Ox: "#{__dir__}/ox",
-      LeptrisElement: "#{__dir__}/leptris/element",
-    )
   end
 end
 
@@ -188,28 +186,20 @@ Lutaml::Model::FormatRegistry.register(
     Ox::ParseError
     REXML::ParseException
   ],
-  adapter_options: if Lutaml::Model.opal?
-                     # Both Oga (vendored opal-oga fork, pure-Ruby lexer)
-                     # and REXML (bundled stdlib gem, pure Ruby) work
-                     # under Opal. Oga is the default because moxml's CI
-                     # verifies it most thoroughly; REXML is selectable
-                     # for callers that prefer a stdlib-only stack.
-                     {
-                       available: %i[oga rexml],
-                       default: :oga,
-                     }
-                   else
-                     {
-                       available: %i[nokogiri ox oga rexml leptris],
-                       # #908: the metadata default is the LAST resort —
-                       # explicit configuration and moxml runtime detection
-                       # answer first. When resolution falls this far, prefer
-                       # leptris, consistent with moxml's runtime preference
-                       # (leptris whenever present); bundles without it
-                       # resolve through auto-detection long before here.
-                       default: :leptris,
-                     }
-                   end,
+  adapter_options: {
+    available: %i[nokogiri ox rexml leptris moxml],
+    # #908: the metadata default is the LAST resort —
+    # explicit configuration and moxml runtime detection
+    # answer first. When resolution falls this far, prefer
+    # leptris, consistent with moxml's runtime preference
+    # (leptris whenever present); bundles without it
+    # resolve through auto-detection long before here.
+    # #1224: the metadata default is the DEFERRED lane -
+    # resolution defers the engine to moxml at parse
+    # time (the facade lane), so a consumer selecting the
+    # default never hard-codes an engine name.
+    default: :moxml,
+  },
 )
 
 # Register XML transformation builder
@@ -237,18 +227,18 @@ Lutaml::Model::Serialize.prepend(
   Lutaml::Xml::Serialization::InstanceMethods,
 )
 
-# Opal does not propagate methods prepended into an already-included module
-# to classes that included it before the prepend. Serializable includes
-# Serialize during model boot, so make the XML instance API available on the
-# concrete base class as well.
+# TruffleRuby does not propagate methods prepended into an already-included
+# module to classes that included it before the prepend. Serializable
+# includes Serialize during model boot, so the XML instance API is made
+# available on the concrete base class as well.
 #
 # Anonymous model classes (Class.new { include Serialize }) extend
 # Serialize::ClassMethods rather than inheriting from Serializable, so the
 # ModelImportExt override (root?) must land on ClassMethods too.
 #
-# On Opal (and TruffleRuby, below) the ClassMethods.prepend(FormatConversion)
-# above does not reach Serializable's singleton chain, which extended
-# ClassMethods before it ran, so it is prepended onto that singleton directly.
+# The ClassMethods.prepend(FormatConversion) above does not reach
+# Serializable's singleton chain, which extended ClassMethods before it
+# ran, so it is prepended onto that singleton directly.
 #
 # TruffleRuby (34.0.1) has the same propagation gap, on both the include
 # side and the extend/singleton side — a module prepended into an
@@ -263,7 +253,7 @@ Lutaml::Model::Serialize.prepend(
 # mixed, doctype, xml_declaration, raw_schema_location), so
 # ModelTransform#apply_xml_mapping dies at `instance.encoding = ...` —
 # e.g. every relaton ItemData parse via Relaton::Cli.parse_xml.
-if Lutaml::Model.opal? || RUBY_ENGINE == "truffleruby"
+if RUBY_ENGINE == "truffleruby"
   Lutaml::Model::Serializable.singleton_class.prepend(
     Lutaml::Xml::Serialization::ModelImportExt,
   )
@@ -297,30 +287,14 @@ Lutaml::Xml::Type::Serializers.register_all!
 
 # Register XML schema methods
 Lutaml::Model::Schema.register_method(:to_xsd) do |klass, options = {}|
-  if Lutaml::Model.opal?
-    raise NotImplementedError,
-          "XSD schema generation is not available under Opal."
-  end
-
   Lutaml::Xml::Schema::XsdSchema.generate(klass, options)
 end
 
 Lutaml::Model::Schema.register_method(:to_relaxng) do |klass, options = {}|
-  if Lutaml::Model.opal?
-    raise NotImplementedError,
-          "RELAX NG schema generation requires Nokogiri, " \
-          "which is not available under Opal."
-  end
-
   Lutaml::Xml::Schema::RelaxngSchema.generate(klass, options)
 end
 
 Lutaml::Model::Schema.register_method(:from_xml) do |xml, options = {}|
-  if Lutaml::Model.opal?
-    raise NotImplementedError,
-          "XML schema compilation is not available under Opal."
-  end
-
   Lutaml::Model::Schema::XmlCompiler.to_models(xml, options)
 end
 
@@ -330,31 +304,16 @@ end
 # it; see #1204). Rides Xsd.parse so the metaschema registration
 # preamble runs before the parse resolves attribute types.
 Lutaml::Model::Schema.register_method(:target_namespace) do |xml|
-  if Lutaml::Model.opal?
-    raise NotImplementedError,
-          "XML schema compilation is not available under Opal."
-  end
-
   parsed = Lutaml::Xml::Schema::Xsd.parse(xml, validate_schema: false)
   schema = parsed.is_a?(Array) ? parsed.first : parsed
   schema&.target_namespace
 end
 
 Lutaml::Model::Schema.register_method(:from_relaxng) do |rng, options = {}|
-  if Lutaml::Model::RuntimeCompatibility.opal?
-    raise NotImplementedError,
-          "RELAX NG schema compilation is not available under Opal."
-  end
-
   Lutaml::Model::Schema::RngCompiler.to_models(rng, options)
 end
 
 Lutaml::Model::Schema.register_method(:from_rnc) do |rnc, options = {}|
-  if Lutaml::Model::RuntimeCompatibility.opal?
-    raise NotImplementedError,
-          "RNC schema compilation is not available under Opal."
-  end
-
   Lutaml::Model::Schema::RncCompiler.to_models(rnc, options)
 end
 

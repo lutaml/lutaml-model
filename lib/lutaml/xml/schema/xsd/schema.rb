@@ -5,6 +5,8 @@ module Lutaml
     module Schema
       module Xsd
         class Schema < Base
+          attribute :vc_min_version, :string
+          attribute :vc_max_version, :string
           attribute :id, :string
           attribute :lang, :string
           attribute :xmlns, :string
@@ -39,6 +41,14 @@ module Lutaml
                                                   initialize_empty: true
           attribute :attribute_group, :attribute_group, collection: true,
                                                         initialize_empty: true
+          attribute :override, :override, collection: true,
+                                          initialize_empty: true
+          attribute :unique, :unique, collection: true,
+                                      initialize_empty: true
+          attribute :key, :key, collection: true,
+                                initialize_empty: true
+          attribute :keyref, :keyref, collection: true,
+                                      initialize_empty: true
 
           xml do
             element "schema"
@@ -54,6 +64,10 @@ module Lutaml
             map_element :simpleType, to: :simple_type
             map_element :complexType, to: :complex_type
             map_element :attributeGroup, to: :attribute_group
+            map_element :override, to: :override
+            map_element :unique, to: :unique
+            map_element :key, to: :key
+            map_element :keyref, to: :keyref
             map_element :import, to: :import,
                                  with: { from: :import_from_schema, to: :import_to_schema }
             map_element :include, to: :include,
@@ -66,6 +80,12 @@ module Lutaml
             map_attribute :finalDefault, to: :final_default
             map_attribute :blockDefault, to: :block_default
             map_attribute :version, to: :version
+            map_attribute "minVersion", to: :vc_min_version,
+                                        with: { from: :vc_min_version_from,
+                                                to: :vc_min_version_to }
+            map_attribute "maxVersion", to: :vc_max_version,
+                                        with: { from: :vc_max_version_from,
+                                                to: :vc_max_version_to }
             map_attribute :id, to: :id
             map_attribute :lang, to: :lang
           end
@@ -145,6 +165,36 @@ module Lutaml
           # Return attribute groups sorted alphabetically by name.
           def attribute_groups_sorted_by_name
             attribute_group.sort_by { |item| item.name.to_s }
+          end
+
+          def vc_min_version_from(model, value)
+            model.vc_min_version = value
+          end
+
+          def vc_min_version_to(model, parent, _wrapper)
+            return if model.vc_min_version.nil?
+
+            parent.add_attribute(
+              ::Lutaml::Xml::DataModel::XmlAttribute.new(
+                "minVersion", model.vc_min_version,
+                Lutaml::Xml::Schema::VcNamespace
+              ),
+            )
+          end
+
+          def vc_max_version_from(model, value)
+            model.vc_max_version = value
+          end
+
+          def vc_max_version_to(model, parent, _wrapper)
+            return if model.vc_max_version.nil?
+
+            parent.add_attribute(
+              ::Lutaml::Xml::DataModel::XmlAttribute.new(
+                "maxVersion", model.vc_max_version,
+                Lutaml::Xml::Schema::VcNamespace
+              ),
+            )
           end
 
           def target_namespace_from(model, value)
@@ -244,6 +294,40 @@ module Lutaml
           alias attributes attribute
           alias groups group
 
+          # XSD 1.1 §4.2.4 assembly: every override entry composes the
+          # view of its referenced document once. The entry is shared by
+          # reference with every viewer, so the view is too, and a chase
+          # that comes back to a location on its own chain finds the
+          # entry still uncomposed and leaves it so (as for a cyclic
+          # include) instead of chasing its own assembly forever
+          # (#1299). Runs after the tree is parsed (the override's
+          # children are populated), before root assignment.
+          def apply_overrides!(seen = nil)
+            seen ||= {}.compare_by_identity
+            return self if seen[self]
+
+            seen[self] = true
+            Array(override).each do |entry|
+              next unless entry.is_a?(Override)
+
+              path = entry.schema_path
+              next unless path
+              next if entry.composed || self.class.in_progress?(path)
+
+              self.class.add_in_progress(path)
+              referenced = insert_in_processed_schemas(entry)
+              entry.compose(referenced) if referenced
+            ensure
+              self.class.remove_in_progress(path)
+            end
+            %i[include import].each do |kind|
+              Array(public_send(kind)).each do |nested|
+                nested.apply_overrides!(seen) if nested.is_a?(Schema)
+              end
+            end
+            self
+          end
+
           private
 
           def namespace_prefix_for(element, namespace_uri)
@@ -261,6 +345,10 @@ module Lutaml
             namespaces.uniq
           end
 
+          # An xs:include / xs:import declaration resolves its document
+          # through the location machinery; a location already on the
+          # chain is not chased again (cyclic references compose as
+          # multiple inclusions of the same document).
           def setup_import_and_include(klass, model, schema, args = {})
             instance = init_instance_of(klass, schema.attributes || {}, args)
             annotation_object(instance, schema)
@@ -338,6 +426,7 @@ module Lutaml
           class << self
             def reset_processed_schemas
               @processed_schemas = {}
+              @in_progress = []
             end
 
             def processed_schemas

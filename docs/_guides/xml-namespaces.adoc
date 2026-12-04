@@ -284,7 +284,6 @@ All three XML adapters support format preservation:
 
 * **Nokogiri** - Full support ✅
 * **Ox** - Full support ✅
-* **Oga** - Full support ✅
 
 
 ==== Elements in blank namespace
@@ -349,7 +348,7 @@ Per W3C XML Namespace specification, unprefixed elements normally inherit their
 parent's default namespace. The `xmlns=""` declaration explicitly removes that
 inheritance.
 
-**Parsing support**: All three adapters (Nokogiri, Ox, Oga) correctly handle both patterns.
+**Parsing support**: All three adapters (Nokogiri, Ox) correctly handle both patterns.
 ====
 
 [[namespace-priority-system]]
@@ -2460,7 +2459,7 @@ declarations.
 
 When you parse XML that has an FPI in a namespace position, the parsing will succeed
 because the underlying XML parser can store the value. However, when serializing back to XML,
-the underlying parser (Nokogiri, Oga, Ox, REXML) will reject the FPI as an invalid
+the underlying parser (Nokogiri, Ox, REXML) will reject the FPI as an invalid
 namespace URI:
 
 [source]

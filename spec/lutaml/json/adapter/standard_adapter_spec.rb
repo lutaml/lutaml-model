@@ -106,11 +106,8 @@ RSpec.describe Lutaml::Json::Adapter::StandardAdapter do
   end
 
   describe Lutaml::Json::GeneratorOptions do
-    # The derived half of the allowlist reads JSON::State, which Opal's JSON
-    # shim does not define. BASE_PERMITTED is what the filter falls back to
-    # there, so it has to stand on its own.
-    # BASE_PERMITTED is the whole allowlist on Opal, whose JSON shim has no
-    # State class for DERIVED_PERMITTED to read. So it has to stand alone
+    # BASE_PERMITTED is what the filter falls back to when JSON::State is
+    # not defined for DERIVED_PERMITTED to read. So it has to stand alone
     # against the real generator, not merely be a subset of something larger.
     it "permits only options the running generator actually accepts" do
       rejected = described_class::BASE_PERMITTED.reject do |key|
@@ -128,10 +125,10 @@ RSpec.describe Lutaml::Json::Adapter::StandardAdapter do
       expect(rejected).to eq([])
     end
 
-    # Opal's JSON shim defines no State class, so DERIVED_PERMITTED is empty
-    # there and the whole module must still load. Asserting that
-    # BASE_PERMITTED contains some symbols does not exercise the guard; only
-    # loading the file with JSON::State absent does.
+    # Without a JSON::State class DERIVED_PERMITTED is empty and the whole
+    # module must still load. Asserting that BASE_PERMITTED contains some
+    # symbols does not exercise the guard; only loading the file with
+    # JSON::State absent does.
     it "loads and still permits the base set when JSON::State is absent" do
       hide_const("JSON::State")
 

@@ -7,6 +7,7 @@ module Lutaml
         class Keyref < Base
           attribute :id, :string
           attribute :name, :string
+          attribute :ref, :string
           attribute :refer, :string
           attribute :selector, :selector
           attribute :annotation, :annotation
@@ -20,6 +21,7 @@ module Lutaml
 
             map_attribute :id, to: :id
             map_attribute :name, to: :name
+            map_attribute :ref, to: :ref
             map_attribute :refer, to: :refer
             map_element :field, to: :field
             map_element :selector, to: :selector

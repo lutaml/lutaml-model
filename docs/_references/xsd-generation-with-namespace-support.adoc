@@ -60,14 +60,9 @@ both element declaration and type definition
 
 == Adapter support
 
-XSD generation uses SchemaBuilder adapters:
-
-* `Nokogiri`: Default,
-full XSD 1.0 support
-* `Oga`: Pure Ruby, feature
-complete
-
-Both adapters produce identical, standards-compliant XSD output.
+XSD generation uses the SchemaBuilder adapters: the Nokogiri wrapper for
+byte-identical emission, and the moxml layer for every other configured
+engine. Both produce identical, standards-compliant XSD output.
 
 == Complete example
 

@@ -11,6 +11,7 @@ end
 
 # Require the XsdNamespace class for XSD schema support
 require_relative "xsd_namespace"
+require_relative "vc_namespace"
 
 # Ensure parent module hierarchy exists before loading child files
 # This allows child files to use compact module syntax (module Lutaml::Xml::Schema::Xsd)
@@ -32,8 +33,8 @@ module Lutaml
           AttributeGroup Choice ComplexContent ComplexType Documentation
           Element Enumeration ExtensionComplexContent ExtensionSimpleContent
           Field FractionDigits Glob Group Import Include Key Keyref Length List
-          MaxExclusive MaxInclusive MaxLength MinExclusive MinInclusive
-          MinLength Notation OpenContent Pattern Redefine
+          MaxExclusive MaxInclusive MaxLength MaxScale MinExclusive MinInclusive
+          MinLength MinScale Notation OpenContent Override Pattern Redefine
           RestrictionComplexContent RestrictionSimpleContent
           RestrictionSimpleType Schema SchemaPath Selector Sequence SimpleContent
           SimpleType TotalDigits Union Unique WhiteSpace
@@ -41,6 +42,8 @@ module Lutaml
         ].freeze
 
         # Autoload all XSD model files (lazy loading)
+        autoload :VcConditionalAttributes,
+                 "#{__dir__}/xsd/vc_conditional_attributes"
         autoload :VERSION, "#{__dir__}/xsd/version"
         autoload :Error, "#{__dir__}/xsd/errors"
         autoload :SchemaValidator, "#{__dir__}/xsd/schema_validator"
@@ -94,9 +97,12 @@ module Lutaml
         autoload :MinExclusive, "#{__dir__}/xsd/min_exclusive"
         autoload :MinInclusive, "#{__dir__}/xsd/min_inclusive"
         autoload :MinLength, "#{__dir__}/xsd/min_length"
+        autoload :MinScale, "#{__dir__}/xsd/min_scale"
+        autoload :MaxScale, "#{__dir__}/xsd/max_scale"
         autoload :Notation, "#{__dir__}/xsd/notation"
         autoload :Pattern, "#{__dir__}/xsd/pattern"
         autoload :Redefine, "#{__dir__}/xsd/redefine"
+        autoload :Override, "#{__dir__}/xsd/override"
         autoload :RestrictionComplexContent,
                  "#{__dir__}/xsd/restriction_complex_content"
         autoload :RestrictionSimpleContent,
@@ -159,7 +165,9 @@ module Lutaml
           Schema.reset_processed_schemas unless nested_schema
 
           Glob.with_location(location) do
-            Schema.from_xml(xsd, register: register).assign_root!
+            Schema.from_xml(xsd, register: register)
+              .apply_overrides!
+              .assign_root!
           end
         end
       end
