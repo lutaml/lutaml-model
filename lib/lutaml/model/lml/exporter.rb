@@ -33,9 +33,10 @@ module Lutaml
                          blank: "as_blank" }.freeze
         # key_value/rdf DSL blocks fan out to these resolved formats that
         # are not wire formats of the v2 contract (in-memory Hash,
-        # line-delimited json/yaml). Portable output omits one only when
+        # line-delimited json/yaml, and the :lml format the LML adapter
+        # registers as key-value). Portable output omits one only when
         # it is identical to the json/yaml projection, else refuses it.
-        DERIVED_FORMATS = %w[hash jsonl yamls].freeze
+        DERIVED_FORMATS = %w[hash jsonl yamls lml].freeze
         # Attribute options the portable document carries (the rest of
         # the option space is behaviour — transforms, patterns, facets,
         # polymorphism, choices, references — with no slot in the v2

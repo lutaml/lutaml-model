@@ -138,6 +138,26 @@
     }
   },
   {
+    "name": "reserved___lutaml_default_attribute_name__",
+    "kind": "document",
+    "input": "{\"lml\":2,\"model\":\"A\",\"register\":\"default\",\"attributes\":[{\"name\":\"ok\",\"type\":{\"kind\":\"builtin\",\"name\":\"string\"}},{\"name\":\"__lutaml_default_attribute_name__\",\"type\":{\"kind\":\"builtin\",\"name\":\"string\"}}]}",
+    "expect": {
+      "reason": "reserved_member",
+      "location": "/attributes/1/name",
+      "detail": "attribute name __lutaml_default_attribute_name__ breaks Serializable (reserved attribute name)"
+    }
+  },
+  {
+    "name": "reserved___lutaml_default_owner__",
+    "kind": "document",
+    "input": "{\"lml\":2,\"model\":\"A\",\"register\":\"default\",\"attributes\":[{\"name\":\"ok\",\"type\":{\"kind\":\"builtin\",\"name\":\"string\"}},{\"name\":\"__lutaml_default_owner__\",\"type\":{\"kind\":\"builtin\",\"name\":\"string\"}}]}",
+    "expect": {
+      "reason": "reserved_member",
+      "location": "/attributes/1/name",
+      "detail": "attribute name __lutaml_default_owner__ breaks Serializable (reserved attribute name)"
+    }
+  },
+  {
     "name": "reserved___send__",
     "kind": "document",
     "input": "{\"lml\":2,\"model\":\"A\",\"register\":\"default\",\"attributes\":[{\"name\":\"ok\",\"type\":{\"kind\":\"builtin\",\"name\":\"string\"}},{\"name\":\"__send__\",\"type\":{\"kind\":\"builtin\",\"name\":\"string\"}}]}",
