@@ -221,6 +221,10 @@ module Lutaml
               gate_row_kind?(row, register)
             end
             return false if content_cdata?(plan)
+            # Element rows with cdata: true have no native text-op spelling
+            # (the engine walk emits plain text); the plan serializer mints
+            # the CDATA node for them.
+            return false if plan.dig(:tree, :flags)&.include?(:cdata)
 
             if plan[:ordered] && instance.is_a?(::Lutaml::Model::Serialize)
               return false if instance.element_order.nil?
