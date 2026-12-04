@@ -162,8 +162,15 @@ choices, register = nil)
         end
         return eo_index + occurrences if occurrences&.positive?
         return eo_index + 1 if element_order[eo_index] == element
+        return eo_index if optional_absent?(element_order, element, klass_attr)
 
         raise_incorrect_sequence_error!(element, element_order[eo_index])
+      end
+
+      def optional_absent?(element_order, element, klass_attr)
+        return false if klass_attr.collection? || klass_attr.options[:required]
+
+        !element_order.include?(element)
       end
 
       def process_choice(element_order, eo_index, element, klass_attr, choices,
