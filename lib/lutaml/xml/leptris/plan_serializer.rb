@@ -312,13 +312,13 @@ module Lutaml
                     add_leaf(element,
                              ns_ctx ? ns_ctx.spell(row_name(rule, spelling), row_ns) : row_name(rule, spelling),
                              attr.serialize(item, :xml, reg), doc,
-                             attrs: rule.when_attribute)
+                             attrs: rule.when_attribute, cdata: rule.cdata)
                   end
                 else
                   add_leaf(element,
                            ns_ctx ? ns_ctx.spell(row_name(rule, spelling), row_ns) : row_name(rule, spelling),
                            attr.serialize(value, :xml, reg), doc,
-                           attrs: rule.when_attribute)
+                           attrs: rule.when_attribute, cdata: rule.cdata)
                 end
               when :collection_native, :collection_cb
                 row_ns = ns_index[rule.name.to_s] || inherited_ns
@@ -326,7 +326,7 @@ module Lutaml
                   add_leaf(element,
                            ns_ctx ? ns_ctx.spell(rule.name.to_s, row_ns) : rule.name.to_s,
                            attr.serialize(item, :xml, reg), doc,
-                           attrs: rule.when_attribute)
+                           attrs: rule.when_attribute, cdata: rule.cdata)
                 end
               when :nested, :ordered_deferred
                 Array(value).each do |item|
@@ -358,7 +358,9 @@ module Lutaml
                 # deferred rows ride the fast lane untouched.
                 return nil unless Array(value).empty?
               when :content, :content_deferred
-                Array(value).each { |run| append_text(element, run.to_s, doc) }
+                Array(value).each do |run|
+                  append_text(element, run.to_s, doc, cdata: rule.cdata)
+                end
               end
             end
           end
@@ -609,7 +611,8 @@ module Lutaml
                 when :collection_native, :collection_cb, :scalar
                   add_leaf(element,
                            ns_ctx ? ns_ctx.spell(name, row_ns) : name,
-                           attr.serialize(item, :xml, reg), doc)
+                           attr.serialize(item, :xml, reg), doc,
+                           cdata: rule.cdata)
                 when :nested, :ordered_deferred
                   next if item.nil?
 
@@ -704,10 +707,12 @@ module Lutaml
           # Partition rows (#88) re-emit their discriminator: the wire
           # element carries the when_attribute pairs so the round trip
           # re-routes to the same attribute on reparse.
-          def add_leaf(element, name, value, doc, attrs: nil)
+          def add_leaf(element, name, value, doc, attrs: nil, cdata: false)
             child = element.create_child(name)
             attrs&.each { |k, v| child[k.to_s] = v.to_s }
-            append_text(child, value.to_s, doc) unless value.nil?
+            unless value.nil?
+              append_text(child, value.to_s, doc, cdata: cdata)
+            end
             child
           end
 
@@ -715,8 +720,8 @@ module Lutaml
           # passes raw node addresses — the pointer face mints an
           # FFI::Pointer wrapper per fresh node, the last per-row
           # Ruby-side allocation on the DOM build.
-          def append_text(parent, text, doc)
-            node = doc.create_text_node(text)
+          def append_text(parent, text, doc, cdata: false)
+            node = cdata ? doc.create_cdata(text) : doc.create_text_node(text)
             status = ::Leptris::XML::FFI.leptris_element_add_child_addr(
               parent.c_address, node.c_address
             )
