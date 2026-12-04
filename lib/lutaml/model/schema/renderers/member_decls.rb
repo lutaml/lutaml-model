@@ -75,6 +75,7 @@ module Lutaml
             opts << collection_option(attr.collection) if attr.collection
             opts << "default: -> { #{attr.default.inspect} }" if attr.default
             opts << "initialize_empty: true" if attr.initialize_empty
+            opts << "required: true" if attr.required
             opts.empty? ? "" : ", #{opts.join(', ')}"
           end
 
