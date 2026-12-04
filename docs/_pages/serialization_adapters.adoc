@@ -47,7 +47,7 @@ more information.
 
 Adapters are resolved lazily on first use. If no adapter is explicitly configured, `AdapterResolver` probes for available gems in a preferred order:
 
-* **XML**: `:nokogiri` → `:ox` → `:oga` → `:rexml`
+* **XML**: `:nokogiri` → `:ox` → `:rexml`
 * **TOML**: `:teptris` → `:tomlib` → `:toml_rb` (Windows: `:teptris` → `:toml_rb`)
 * **JSON/YAML/Hash**: `:standard` (always available)
 
@@ -103,7 +103,7 @@ Syntax:
 require 'lutaml/model'
 
 Lutaml::Model::Config.configure do |config|
-  config.xml_adapter = :nokogiri # can be one of [:nokogiri, :ox, :oga, :rexml]
+  config.xml_adapter = :nokogiri # can be one of [:nokogiri, :ox, :rexml]
   config.hash_adapter = :standard
   config.yaml_adapter = :standard
   config.json_adapter = :standard # can be one of [:standard, :multi_json, :oj]
@@ -189,18 +189,10 @@ Popular `libxml` based XML parser for Ruby.
 Requires native extensions (i.e. compiled C code).
 Requires the `nokogiri` gem.
 
-Oga::
-(optional, *deprecated*)
-Pure Ruby XML parser.
-Does not require native extensions.
-Requires the `oga` gem.
-
 [NOTE]
 ====
-The Oga engine is deprecated: moxml's default engine (Nokogiri, or the
-leptris native engine when present) is the supported XML lane.
-Selecting Oga emits a deprecation warning; removal is planned for a
-future release.
+The Oga engine has been removed: `:oga` is no longer a selectable XML
+engine. REXML is the pure-Ruby engine (deprecated).
 ====
 
 Ox::
@@ -213,8 +205,6 @@ REXML::
 (optional, *deprecated*)
 Pure Ruby XML parser, bundled as a default gem with Ruby.
 Moved from standard library to a default gem in Ruby 3.0.
-Opal-compatible: Opal reimplements `strscan` and `stringio` in its stdlib,
-enabling REXML to compile cleanly to JavaScript.
 Requires the `rexml` gem (bundled with Ruby by default).
 
 [NOTE]
@@ -233,8 +223,6 @@ require 'lutaml/model'
 
 Lutaml::Model::Config.configure do |config|
   config.xml_adapter = :nokogiri
-  # or
-  config.xml_adapter = :oga
   # or
   config.xml_adapter = :ox
   # or

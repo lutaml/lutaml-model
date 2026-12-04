@@ -68,7 +68,7 @@ lib/lutaml/model/
 
 * Pluggable serialization libraries without changing model code
 * `SerializationAdapter` base class
-* Format-specific adapters: Nokogiri, Ox, Oga for XML; JSON, MultiJson, Oj for JSON
+* Format-specific adapters: Nokogiri, Ox for XML; JSON, MultiJson, Oj for JSON
 
 === Strategy pattern
 

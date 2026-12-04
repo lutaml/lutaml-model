@@ -316,8 +316,4 @@ RSpec.describe "DOCTYPE Preservation Issue #2" do
   describe "with Ox adapter" do
     it_behaves_like "DOCTYPE preservation", :ox
   end
-
-  describe "with Oga adapter" do
-    it_behaves_like "DOCTYPE preservation", :oga
-  end
 end

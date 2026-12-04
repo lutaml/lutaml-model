@@ -4,7 +4,7 @@
 #
 # Implements Adapter First Strategy:
 # - Start with primary adapter (Nokogiri)
-# - Enable other adapters (Ox, Oga) incrementally once they pass full test suite
+# - Enable other adapters (Ox) incrementally once they pass full test suite
 #
 # Usage:
 #   # Enable only Nokogiri (primary)
@@ -42,7 +42,7 @@ class TestAdapterConfig
     end
 
     # Enable an adapter for testing
-    # @param name [Symbol] Adapter name (:nokogiri, :ox, :oga)
+    # @param name [Symbol] Adapter name (:nokogiri, :ox)
     def enable_adapter(name)
       adapters_to_test << name unless adapters_to_test.include?(name)
     end
@@ -56,7 +56,7 @@ class TestAdapterConfig
 
     # Get the adapter lane for an engine: the one moxml adapter
     # pinned to that engine.
-    # @param name [Symbol] Engine name (:nokogiri, :ox, :oga, :rexml, :leptris)
+    # @param name [Symbol] Engine name (:nokogiri, :ox, :rexml, :leptris)
     # @return [Class] The pinned adapter class
     def adapter_class(name)
       Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(name)
@@ -65,7 +65,7 @@ class TestAdapterConfig
     # Get list of all available adapter names
     # @return [Array<Symbol>] List of all adapter names
     def all_adapters
-      %i[nokogiri ox oga rexml]
+      %i[nokogiri ox rexml]
     end
 
     # Get engine name by adapter class
@@ -79,7 +79,7 @@ class TestAdapterConfig
 end
 
 # Initial configuration: Primary adapter (Nokogiri) only
-# Enable other adapters (Ox, Oga) incrementally once they pass full test suite
+# Enable other adapters (Ox) incrementally once they pass full test suite
 TestAdapterConfig.configure do |config|
-  config.enabled_adapters = %i[nokogiri oga]
+  config.enabled_adapters = %i[nokogiri]
 end

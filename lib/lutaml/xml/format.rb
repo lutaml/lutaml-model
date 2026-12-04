@@ -187,7 +187,7 @@ Lutaml::Model::FormatRegistry.register(
     REXML::ParseException
   ],
   adapter_options: {
-    available: %i[nokogiri ox oga rexml leptris moxml],
+    available: %i[nokogiri ox rexml leptris moxml],
     # #908: the metadata default is the LAST resort —
     # explicit configuration and moxml runtime detection
     # answer first. When resolution falls this far, prefer

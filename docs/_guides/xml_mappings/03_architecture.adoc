@@ -96,7 +96,7 @@ parent: XML Mappings Guide
 │                              ▼                                    │
 │  ┌───────────────────────────────────────────────────────────┐  │
 │  │          Schema::SchemaBuilder                            │  │
-│  │  Adapters: Nokogiri, Oga                                  │  │
+│  │  Adapters: Nokogiri                                  │  │     
 │  └───────────────────────────────────────────────────────────┘  │
 │                                                                   │
 └───────────────────────────────────────────────────────────────────┘
@@ -202,4 +202,4 @@ generation engine that infers element/type structure and applies namespace
 metadata.
 
 `Schema::SchemaBuilder`::
-Adapter-based XSD serialization supporting Nokogiri and Oga.
+Adapter-based XSD serialization supporting Nokogiri.

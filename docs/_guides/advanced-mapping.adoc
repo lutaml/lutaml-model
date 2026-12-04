@@ -383,20 +383,20 @@ NOTE: For `NokogiriAdapter`, we can also call `to_xml` on `value.node.adapter_no
 # @namespace_prefix=nil,
 # @text=nil>
 
-# Oga Adapter Node
+# Adapter Node
 
-# <Lutaml::Model::Xml::Oga::Element:0x0000000107314158
+# <Lutaml::Xml::AdapterElement:0x0000000107314158
 # @attributes={},
 # @children=
-#   [#<Lutaml::Model::Xml::Oga::Element:0x0000000107314090 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="\n    ">,
-#   #<Lutaml::Model::Xml::Oga::Element:0x000000010730fe78
+#   [#<Lutaml::Xml::AdapterElement:0x0000000107314090 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="\n    ">,
+#   #<Lutaml::Xml::AdapterElement:0x000000010730fe78
 #     @attributes={},
-#     @children=[#<Lutaml::Model::Xml::Oga::Element:0x000000010730fd88 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="Metadata">],
+#     @children=[#<Lutaml::Xml::AdapterElement:0x000000010730fd88 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="Metadata">],
 #     @default_namespace=nil,
 #     @name="category",
 #     @namespace_prefix=nil,
 #     @text="Metadata">,
-#   #<Lutaml::Model::Xml::Oga::Element:0x000000010730f8d8 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="\n  ">],
+#   #<Lutaml::Xml::AdapterElement:0x000000010730f8d8 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="\n  ">],
 # @default_namespace=nil,
 # @name="metadata",
 # @namespace_prefix=nil,

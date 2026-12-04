@@ -9933,9 +9933,6 @@ on the adapter used.
 ** Nokogiri: `UTF-8`. The encoding is set to the default encoding of the Nokogiri library,
 which is `UTF-8`.
 
-** Oga: `UTF-8`. The encoding is set to the default encoding of the Oga library, which
-uses `UTF-8`.
-
 ** Ox: `ASCII-8bit`. The encoding is set to the default encoding of the Ox library, which uses
 `ASCII-8bit`.
 
@@ -10580,7 +10577,7 @@ Both systems follow the same architectural pattern:
 | `KeyValue::Transformation`
 
 | Adapters
-| Nokogiri, Ox, Oga
+| Nokogiri, Ox
 | StandardJson, MultiJson, Oj, StandardYaml, TomlRb, Tomlib
 
 | Compilation
@@ -13389,20 +13386,20 @@ NOTE: For `NokogiriAdapter`, we can also call `to_xml` on `value.node.adapter_no
 # @namespace_prefix=nil,
 # @text=nil>
 
-# Oga Adapter Node
+# Adapter Node
 
-# <Lutaml::Model::Xml::Oga::Element:0x0000000107314158
+# <Lutaml::Xml::AdapterElement:0x0000000107314158
 # @attributes={},
 # @children=
-#   [#<Lutaml::Model::Xml::Oga::Element:0x0000000107314090 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="\n    ">,
-#   #<Lutaml::Model::Xml::Oga::Element:0x000000010730fe78
+#   [#<Lutaml::Xml::AdapterElement:0x0000000107314090 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="\n    ">,
+#   #<Lutaml::Xml::AdapterElement:0x000000010730fe78
 #     @attributes={},
-#     @children=[#<Lutaml::Model::Xml::Oga::Element:0x000000010730fd88 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="Metadata">],
+#     @children=[#<Lutaml::Xml::AdapterElement:0x000000010730fd88 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="Metadata">],
 #     @default_namespace=nil,
 #     @name="category",
 #     @namespace_prefix=nil,
 #     @text="Metadata">,
-#   #<Lutaml::Model::Xml::Oga::Element:0x000000010730f8d8 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="\n  ">],
+#   #<Lutaml::Xml::AdapterElement:0x000000010730f8d8 @attributes={}, @children=[], @default_namespace=nil, @name="text", @namespace_prefix=nil, @text="\n  ">],
 # @default_namespace=nil,
 # @name="metadata",
 # @namespace_prefix=nil,
@@ -16299,7 +16296,7 @@ There are two ways to specify a configuration:
 
 Adapters are auto-detected on first use. The defaults when gems are available:
 
-* XML: `:nokogiri` (auto-detected: `:nokogiri` → `:ox` → `:oga` → `:rexml`)
+* XML: `:nokogiri` (auto-detected: `:nokogiri` → `:ox` → `:rexml`)
 * YAML: `:standard` (alias: `:standard_yaml`)
 * JSON: `:standard` (alias: `:standard_json`)
 * Hash: `:standard` (alias: `:standard_hash`)
@@ -16322,7 +16319,7 @@ Syntax:
 require 'lutaml/model'
 
 Lutaml::Model::Config.configure do |config|
-  config.xml_adapter_type = :nokogiri # can be one of [:nokogiri, :ox, :oga, :rexml]
+  config.xml_adapter_type = :nokogiri # can be one of [:nokogiri, :ox, :rexml]
   config.hash_adapter = :standard
   config.yaml_adapter = :standard
   config.json_adapter = :standard # can be one of [:standard, :multi_json, :oj]
@@ -16373,11 +16370,11 @@ Popular `libxml` based XML parser for Ruby.
 Requires native extensions (i.e. compiled C code).
 Requires the `nokogiri` gem.
 
-Oga::
-(optional)
-Pure Ruby XML parser.
-Does not require native extensions.
-Requires the `oga` gem.
+[NOTE]
+====
+The Oga engine has been removed: `:oga` is no longer a selectable XML
+engine. REXML is the pure-Ruby engine.
+====
 
 Ox::
 (optional)
@@ -16399,8 +16396,6 @@ require 'lutaml/model'
 
 Lutaml::Model::Config.configure do |config|
   config.xml_adapter = :nokogiri
-  # or
-  config.xml_adapter = :oga
   # or
   config.xml_adapter = :ox
   # or
@@ -16757,14 +16752,9 @@ both element declaration and type definition
 
 === Adapter support
 
-XSD generation uses SchemaBuilder adapters:
-
-* `Nokogiri`: Default,
-full XSD 1.0 support
-* `Oga`: Pure Ruby, feature
-complete
-
-Both adapters produce identical, standards-compliant XSD output.
+XSD generation uses the SchemaBuilder adapters: the Nokogiri wrapper for
+byte-identical emission, and the moxml layer for every other configured
+engine. Both produce identical, standards-compliant XSD output.
 
 === Complete example
 
@@ -17913,7 +17903,7 @@ link:docs/migration-guides/0-1-0-migrate-from-shale.adoc[Migrating from Shale to
 |
 
 | Adapter support
-| XML (Nokogiri, Ox, Oga, REXML), YAML, JSON (JSON, MultiJson), TOML (Toml-rb, Tomlib)
+| XML (Nokogiri, Ox, REXML), YAML, JSON (JSON, MultiJson), TOML (Toml-rb, Tomlib)
 | XML (Nokogiri, Ox), YAML, JSON (JSON, MultiJson), TOML (Toml-rb, Tomlib), CSV
 | Lutaml::Model does not support CSV.
 

@@ -18,7 +18,7 @@ compatible engines) cover a working default everywhere.
 spec.add_dependency "lutaml-model", "~> 0.8"
 ----
 
-Do not add Nokogiri, Ox, Oga, leptris, yeptris, or teptris to your
+Do not add Nokogiri, Ox, leptris, yeptris, or teptris to your
 gemspec. All engines are optional at runtime:
 
 * when an engine gem is in the end user's bundle, the matching

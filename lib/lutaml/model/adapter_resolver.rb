@@ -32,16 +32,13 @@ module Lutaml
         # Adapters on the deprecation path. moxml is the only supported
         # XML facade going forward, and its default engine (Nokogiri,
         # with the leptris native engine preferred when present) is the
-        # supported lane; the pure-Ruby REXML and Oga engines remain
-        # loadable but select for the last time in the 0.8 line.
+        # supported lane; the pure-Ruby REXML engine remains loadable
+        # but selects for the last time in the 0.8 line.
         DEPRECATED_ADAPTERS = {
           %i[xml rexml] => "the REXML engine is deprecated; moxml's " \
                            "default engine (Nokogiri, or the leptris " \
                            "native engine when present) is the supported " \
                            "XML lane",
-          %i[xml oga] => "the Oga engine is deprecated; moxml's default " \
-                         "engine (Nokogiri, or the leptris native engine " \
-                         "when present) is the supported XML lane",
         }.freeze
 
         # --- Resolution ---

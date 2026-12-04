@@ -4,22 +4,21 @@ module Lutaml
   module Xml
     module Schema
       # SchemaBuilder provides an adapter-agnostic interface for XSD schema generation
-      # It wraps XML builders (Nokogiri, Oga) to generate XSD documents
+      # It wraps XML builders (Nokogiri, or the moxml layer) to generate XSD documents
       #
       # NOTE: Schema generation is separate from XML parsing. While the XML parsing
-      # adapters (Nokogiri, Oga, Ox, REXML) handle reading/writing XML documents,
-      # schema generation requires an XML builder API which is only implemented for
-      # Nokogiri and Oga. When the configured XML adapter is Ox or REXML, we use
-      # Nokogiri for schema generation since it has the most complete builder API.
+      # adapters (Nokogiri, Ox, REXML) handle reading/writing XML documents, schema
+      # generation requires an XML builder API: the Nokogiri wrapper keeps
+      # byte-identical emission, and every other configured engine generates
+      # through the moxml layer.
       class Builder
         autoload :Nokogiri, "#{__dir__}/builder/nokogiri"
-        autoload :Oga, "#{__dir__}/builder/oga"
         autoload :Moxml, "#{__dir__}/builder/moxml"
 
         attr_reader :builder, :adapter_type
 
         # Supported schema builders (separate from XML parsing adapters)
-        SUPPORTED_BUILDERS = %i[nokogiri oga].freeze
+        SUPPORTED_BUILDERS = %i[nokogiri].freeze
 
         def initialize(adapter_type: nil, options: {}, &block)
           # Use specified adapter, or configured XML adapter, or default to Nokogiri
@@ -48,8 +47,6 @@ module Lutaml
           case @adapter_type
           when :nokogiri
             Nokogiri.new(@options, &block)
-          when :oga
-            Oga.new(@options, &block)
           else
             Moxml.new(@options, &block)
           end

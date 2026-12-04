@@ -597,13 +597,6 @@ RSpec.describe "namespace_scope with vCard" do
     end
   end
 
-  context "with Oga adapter" do
-    if TestAdapterConfig.adapter_enabled?(:oga)
-      it_behaves_like "namespace_scope behavior",
-                      Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:oga)
-    end
-  end
-
   context "with REXML adapter" do
     if TestAdapterConfig.adapter_enabled?(:rexml)
       it_behaves_like "namespace_scope behavior",

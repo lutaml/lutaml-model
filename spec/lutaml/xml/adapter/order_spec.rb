@@ -125,7 +125,7 @@ RSpec.describe "XML adapter order metadata" do
     end
   end
 
-  %i[nokogiri ox oga rexml].each do |engine|
+  %i[nokogiri ox rexml].each do |engine|
     describe "the :#{engine} lane" do
       it_behaves_like "consistent order metadata",
                       Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(engine)

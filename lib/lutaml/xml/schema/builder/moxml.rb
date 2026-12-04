@@ -13,7 +13,7 @@ module Lutaml
         # Moxml (the closed #1183 leak).
         #
         # The block receives the Moxml::Builder and drives it with
-        # the same method_missing tag DSL the Nokogiri/Oga wrappers
+        # the same method_missing tag DSL the Nokogiri wrapper
         # expose: tag(attrs) { ... } closures, symbol or string
         # attribute keys, xmlns handled as a namespace declaration.
         class Moxml

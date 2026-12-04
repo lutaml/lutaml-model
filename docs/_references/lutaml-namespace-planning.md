@@ -105,7 +105,7 @@ If this still feels confusing, think of it like organizing a party: Discovery fi
 
    This integration ensures the plan "annotates" the data tree without embedding logic in it, aligning with the "dumb adapters" goal—adapters just apply the plan to the data.
 
-2. Adapters (e.g., Nokogiri, Oga, Ox) should traverse the `XmlDataModel` and `DeclarationPlan` trees in parallel (recursively, top-down from root), matching nodes by structure/position rather than lookup. This avoids runtime searches and ensures efficiency:
+2. Adapters (e.g., Nokogiri, Ox) should traverse the `XmlDataModel` and `DeclarationPlan` trees in parallel (recursively, top-down from root), matching nodes by structure/position rather than lookup. This avoids runtime searches and ensures efficiency:
 
    - **For Elements**: Start with `XmlElement` (data) and corresponding `DeclarationPlan::ElementNode` (plan).
      - Create the XML element using `XmlElement#qualified_name(plan.use_prefix)` (applies prefix if set).

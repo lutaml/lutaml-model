@@ -8,7 +8,7 @@ module Lutaml
       # Generates RELAX NG schemas from LutaML model classes. The
       # emission rides the configured engine through the moxml layer
       # (#1184); an explicit adapter option keeps the dedicated
-      # Nokogiri/Oga wrappers available.
+      # Nokogiri wrapper available.
       class RelaxngSchema
         extend Lutaml::Model::Schema::SharedMethods
 
