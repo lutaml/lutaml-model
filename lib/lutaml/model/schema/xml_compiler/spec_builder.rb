@@ -206,14 +206,13 @@ module Lutaml
           # yields each resolved element-order item with its owning schema.
           def each_schema_item(schemas, &dispatch)
             schemas.each do |schema|
-              # Override-applied documents ride the override collection
-              # alongside the Override declarations themselves (the mixed
-              # shape the include/import collections already have); only
-              # the applied Schema objects carry a walkable element order.
-              if schema.respond_to?(:override) && schema.override&.any?
-                schema.override.grep(Lutaml::Xml::Schema::Xsd::Schema).each do |applied|
-                  each_schema_item([applied], &dispatch)
-                end
+              # An override's composed view is reachable from its entry
+              # (the override collection holds the declarations only);
+              # the view carries the referenced document's walkable
+              # element order with the replacements substituted.
+              Array(schema.override).each do |entry|
+                view = entry.composed
+                each_schema_item([view], &dispatch) if view
               end
               if schema.include&.any?
                 each_schema_item(schema.include,
