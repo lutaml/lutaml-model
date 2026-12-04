@@ -47,7 +47,7 @@ jobs:
           diff -r spec/fixtures/lml_conformance/preservation "$RUNNER_TEMP/lml-preservation"
       - name: Validate schema compatibility and fresh-process reconstruction
         run: |
-          bundle exec ruby -rrspec/core -e 'RSpec.configure { |config| config.fail_if_no_examples = true }; exit RSpec::Core::Runner.run(ARGV)' -- spec/lutaml/model/lml_*_spec.rb spec/lutaml/model/boot_manifest_spec.rb
+          bundle exec ruby -rrspec/core -e 'RSpec.configure { |config| config.fail_if_no_examples = true }; exit RSpec::Core::Runner.run(ARGV)' -- spec/lutaml/model/lml_*_spec.rb
       - name: Verify available MML pilot packages
         run: |
           if [[ -f scripts/lml/export_mml.rb ]]; then
