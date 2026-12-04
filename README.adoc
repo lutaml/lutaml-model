@@ -313,41 +313,14 @@ gem install lutaml-model
 
 Lutaml::Model includes a command line interface (CLI) that provides useful tools for working with your data models. The CLI is available through the `lutaml-model` command after installation.
 
-== Opal (JavaScript) support
+== JavaScript (npm) package
 
-Lutaml::Model runs under
-https://opalrb.com/[Opal] (Ruby compiled to JavaScript), which
-powers the
-https://www.npmjs.com/package/@lutaml/lutaml-model[`@lutaml/lutaml-model`]
-npm package. Two pure-Ruby XML adapters ship under Opal:
-
-* **Oga** (default) — compiled from the vendored `opal-oga` fork,
-  which provides a pure-Ruby lexer.
-* **REXML** (opt-in) — compiled from the bundled stdlib gem, with
-  moxml's `lib/compat/opal/rexml/*` shadows patching the parts Opal
-  can't follow natively.
-
-Nokogiri and Ox are C extensions and are not available under Opal.
-
-[source,ruby]
-----
-# Default (Oga)
-Lutaml::Model::Config.xml_adapter_type = :oga
-
-# Opt-in to REXML
-Lutaml::Model::Config.xml_adapter_type = :rexml
-----
-
-The Opal smoke specs in `spec/lutaml/xml/opal_xml_spec.rb` run a
-shared XML round-trip contract against BOTH adapters so a regression
-in either is caught at CI time (`bundle exec rake spec:opal`).
-
-The npm package `@lutaml/lutaml-model` is rebuilt automatically by
-the `lutaml-model-js` repo on every push to this repo's `main` branch
-(publishes under the `next` dist-tag) and on every stable gem release
-(publishes under `latest`). See
-https://github.com/lutaml/lutaml-model-js[`lutaml-model-js`] for
-details.
+The npm package `@lutaml/lutaml-model` was built by compiling this gem
+with Opal. That compilation layer has been removed from this gem, so
+the package is no longer rebuilt from this repository's `main` branch
+or from gem releases. The cross-language realization of lutaml-model
+declarations (https://github.com/lutaml/lutaml-model/issues/1033[issue
+#1033]) is the successor for JavaScript consumers.
 
 === Compare Command
 
@@ -16403,8 +16376,7 @@ Requires the `nokogiri` gem.
 Oga::
 (optional)
 Pure Ruby XML parser.
-Does not require native extensions and is suitable for
-https://opalrb.com[Opal] (Ruby on JavaScript).
+Does not require native extensions.
 Requires the `oga` gem.
 
 Ox::
@@ -16620,29 +16592,6 @@ Config.xml_adapter_type = :ox
 result = MyXmlLibrary.parse(data)  # uses Nokogiri inside
 my_model.to_xml  # uses Ox (user's choice)
 ----
-
-
-[[opal-compatibility]]
-=== Opal compatibility
-
-Lutaml::Model supports running under https://opalrb.com[Opal] (Ruby compiled to
-JavaScript). The runtime is detected automatically and adapter selection is
-adjusted accordingly.
-
-* *XML*: Only the `:rexml` adapter is available (auto-selected). Opal
-  reimplements `strscan` and `stringio` in its stdlib, enabling REXML (pure
-  Ruby) to compile cleanly to JavaScript.
-* *JSON*: Only the `:standard` adapter is available.
-* *YAML*: Only the `:standard` adapter is available.
-* *TOML*: Not available on Opal.
-* *Schema generation*: `to_xsd`, `to_relaxng`, and `from_xml` (XML schema
-  compilation) raise `NotImplementedError` on Opal.
-* *Liquid templating*: Not available on Opal (Phase 1 — skipped).
-* *XPath*: Not available on Opal (REXML XPath requires features not yet
-  supported by Opal's stdlib).
-
-See the link:docs/_guides/opal.adoc[Opal Usage Guide] for setup instructions
-and limitations.
 
 
 === Error handling

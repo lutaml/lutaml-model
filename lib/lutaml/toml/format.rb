@@ -31,14 +31,10 @@ Lutaml::Model::FormatRegistry.register(
   adapter_class: nil,
   transformer: Lutaml::Toml::Adapter::Transform,
   key_value: true,
-  adapter_options: if Lutaml::Model.opal?
-                     nil
-                   else
-                     {
-                       available: %i[teptris tomlib toml_rb],
-                       default: Lutaml::Model::RuntimeCompatibility.windows? ? :toml_rb : :tomlib,
-                     }
-                   end,
+  adapter_options: {
+    available: %i[teptris tomlib toml_rb],
+    default: Lutaml::Model::RuntimeCompatibility.windows? ? :toml_rb : :tomlib,
+  },
 )
 
 require_relative "type/serializers"

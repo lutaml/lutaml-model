@@ -108,9 +108,6 @@ module Lutaml
         def ensure_utf8(value)
           case value
           when String
-            # Opal strings are JS strings with no per-string encoding;
-            # String#encode there doesn't accept MRI's keyword options.
-            return value if Lutaml::Model.opal?
             # The encode-with-options forces a fresh copy per value even
             # when the string is already valid UTF-8 — the overwhelming
             # case on parsed documents. Scan instead: no allocation on

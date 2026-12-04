@@ -149,9 +149,8 @@ module Lutaml
               values.public_send(:"#{method}_by") { |v| comparable_bound(v) }
             end
 
-            # Lazy, guarded require (mirrors Type::Decimal) so this Opal-booted
-            # file has no load-time bigdecimal dependency; the XSD compiler is a
-            # native-only path, so this only runs under MRI.
+            # Lazy, guarded require (mirrors Type::Decimal) so this file
+            # has no load-time bigdecimal dependency.
             def comparable_bound(value)
               require "bigdecimal" unless defined?(BigDecimal)
               BigDecimal(value.to_s)

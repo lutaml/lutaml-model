@@ -66,31 +66,17 @@ RSpec.describe Lutaml::Model::CachedTypeResolver do
     it_behaves_like "a resolver cache backend"
   end
 
-  describe described_class::MutexHashCache do
-    subject(:cache_backend) { described_class.new }
-
-    it_behaves_like "a resolver cache backend"
-  end
-
   describe "#initialize" do
     it "stores the delegate resolver" do
       expect(resolver.delegate).to eq(Lutaml::Model::TypeResolver)
     end
 
-    it "uses ConcurrentMapCache by default on native Ruby" do
+    it "uses ConcurrentMapCache by default" do
       expect(resolver.cache_backend).to be_a(described_class::ConcurrentMapCache)
     end
 
-    it "uses MutexHashCache by default on Opal" do
-      allow(Lutaml::Model::RuntimeCompatibility).to receive(:opal?).and_return(true)
-
-      opal_resolver = described_class.new(delegate: Lutaml::Model::TypeResolver)
-
-      expect(opal_resolver.cache_backend).to be_a(described_class::MutexHashCache)
-    end
-
     it "accepts an injected cache backend" do
-      cache_backend = described_class::MutexHashCache.new
+      cache_backend = described_class::ConcurrentMapCache.new
 
       injected_resolver = described_class.new(
         delegate: Lutaml::Model::TypeResolver,
@@ -319,44 +305,6 @@ RSpec.describe Lutaml::Model::CachedTypeResolver do
       stats = resolver.cache_stats
       expect(stats[:size]).to eq(1)
       expect(stats[:keys]).to contain_exactly(%i[ctx2 custom])
-    end
-  end
-
-  describe "Opal compatibility" do
-    let(:resolver) { described_class.new(delegate: Lutaml::Model::TypeResolver) }
-
-    before do
-      allow(Lutaml::Model::RuntimeCompatibility).to receive(:opal?).and_return(true)
-    end
-
-    it "uses the MutexHashCache by default on Opal" do
-      expect(resolver.cache_backend).to be_a(described_class::MutexHashCache)
-    end
-
-    it "does not autoload the native ConcurrentMapCache on Opal" do
-      hide_const("Lutaml::Model::CachedTypeResolver::ConcurrentMapCache")
-
-      load File.expand_path(
-        "../../../lib/lutaml/model/cached_type_resolver.rb", __dir__
-      )
-
-      expect(described_class.autoload?(:ConcurrentMapCache)).to be_nil
-    end
-
-    it "caches resolved types without Concurrent::Map" do
-      resolver.resolve(:custom, context)
-      registry.clear
-
-      expect(resolver.resolve(:custom, context)).to eq(custom_class)
-      expect(resolver.cache_stats[:keys]).to eq([%i[test custom]])
-    end
-
-    it "clears the Opal cache" do
-      resolver.resolve(:custom, context)
-
-      resolver.clear_all_caches
-
-      expect(resolver.cache_stats[:size]).to eq(0)
     end
   end
 end

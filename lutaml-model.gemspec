@@ -23,8 +23,6 @@ Gem::Specification.new do |spec|
   # Specify which files should be added to the gem when it is released.
   # The `git ls-files -z` loads the files in the
   # RubyGem that have been added into git.
-  # vendor/ is excluded so the opal-oga / opal-ruby-ll submodule checkouts
-  # are not shipped in the published gem.
   spec.files = Dir.chdir(File.expand_path(__dir__)) do
     `git ls-files -z`.split("\x0").reject do |f|
       f.match(%r{^(test|features|vendor/)/})
@@ -41,15 +39,12 @@ Gem::Specification.new do |spec|
   # 0.5.84 always passes XML_PARSE_HUGE to libxml2: very large documents
   # parse completely instead of being silently truncated at the 10 MB
   # input-buffer cap (lutaml-model#871).
-  # moxml 0.6.0 removed the Opal surface (lutaml/moxml#516, the
-  # cross-language program's phase 4); the CRuby facade faces this
+  # moxml 0.6.0 removed its JavaScript-runtime surface (lutaml/moxml#516,
+  # the cross-language program's phase 4); the CRuby facade faces this
   # gem uses are unchanged, and the full suite is green on the 0.6
   # line (6386/0 with 0.6.0 resolved). Owner call (2026-10-31):
   # forward-pin the 0.6 series, matching canon (lutaml/canon#298);
-  # floored at 0.6.1 per the maintainer's directive. The Opal lane's
-  # workspace-local 0.5.x pin is retired with this floor — it cannot
-  # resolve against it — and the boot's lib/compat/opal append is
-  # directory-guarded in the Rakefile for both lines.
+  # floored at 0.6.1 per the maintainer's directive.
   # 0.6.23: preprocess_entities stopped rewriting the declared
   # encoding of text payloads beginning with an XML declaration
   # (lutaml/moxml#604) — the text-emission verbatim contract

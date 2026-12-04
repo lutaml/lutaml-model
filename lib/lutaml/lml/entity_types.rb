@@ -8,8 +8,8 @@ module Lutaml
     # type list in four places.
     module EntityTypes
       # Registry built lazily (method, not load-time constant): the entity
-      # model classes load later in the boot, and eager evaluation breaks
-      # Opal's sequential require order.
+      # model classes load later in the boot, and eager evaluation would
+      # reference them before they are defined.
       def self.all
         @all ||= [UmlClass, Enum, DataType, PrimitiveType].freeze
       end

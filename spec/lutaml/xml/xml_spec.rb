@@ -34,82 +34,8 @@ RSpec.describe Lutaml::Xml do
   end
 
   describe "schema autoloads" do
-    it "matches native-only schema autoload availability" do
-      expect(described_class::Schema.const_defined?(:Xsd, false))
-        .to be(!Lutaml::Model::RuntimeCompatibility.opal?)
-    end
-
-    it "does not autoload schema constants when loaded under Opal" do
-      script = <<~'RUBY'
-        require "lutaml/model/runtime_compatibility"
-
-        module Lutaml
-          module Model
-            module RuntimeCompatibility
-              def self.opal?
-                true
-              end
-            end
-          end
-        end
-
-        require "lutaml/xml/schema"
-
-        schema_constants = %i[
-          Xsd XsdSchema RelaxngSchema Builder BuiltinTypes
-        ]
-
-        loaded_constants = schema_constants.select do |constant_name|
-          Lutaml::Xml::Schema.autoload?(constant_name) ||
-            Lutaml::Xml::Schema.const_defined?(constant_name, false)
-        end
-
-        if loaded_constants.any?
-          abort "loaded schema constants: #{loaded_constants.join(', ')}"
-        end
-
-        puts :ok
-      RUBY
-
-      result, status = run_ruby(script)
-
-      expect(status.success?).to be(true), result
-      expect(result).to include("ok")
-    end
-  end
-
-  describe "schema methods" do
-    before do
-      allow(Lutaml::Model::RuntimeCompatibility).to receive(:opal?)
-        .and_return(true)
-    end
-
-    it "raises NotImplementedError for XSD generation under Opal" do
-      expect do
-        Lutaml::Model::Schema.to_xsd(Object)
-      end.to raise_error(
-        NotImplementedError,
-        "XSD schema generation is not available under Opal.",
-      )
-    end
-
-    it "raises NotImplementedError for RELAX NG generation under Opal" do
-      expect do
-        Lutaml::Model::Schema.to_relaxng(Object)
-      end.to raise_error(
-        NotImplementedError,
-        "RELAX NG schema generation requires Nokogiri, " \
-        "which is not available under Opal.",
-      )
-    end
-
-    it "raises NotImplementedError for XML schema compilation under Opal" do
-      expect do
-        Lutaml::Model::Schema.from_xml("<schema/>")
-      end.to raise_error(
-        NotImplementedError,
-        "XML schema compilation is not available under Opal.",
-      )
+    it "registers the schema constant autoloads" do
+      expect(described_class::Schema.const_defined?(:Xsd, false)).to be(true)
     end
   end
 

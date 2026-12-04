@@ -26,8 +26,7 @@ module Lutaml
       class MoxmlAdapter < BaseAdapter
         class << self
           # Engine registry: the lazy requires keep this file free of
-          # native-only dependencies at load time (the Opal boot
-          # requires this file unconditionally). `parse_error` is the
+          # engine-only dependencies at load time. `parse_error` is the
           # engine error class the parse boundary rescues into a
           # format error (nil = ride moxml's own error surface); the
           # rexml entry carries the historical empty-document error

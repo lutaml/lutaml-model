@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
-require "liquid" unless RUBY_ENGINE == "opal"
+require "liquid"
 require "rspec/matchers"
-require "canon" unless RUBY_ENGINE == "opal"
+require "canon"
 
 RSpec.configure do |config|
   # Enable flags like --only-failures and --next-failure
@@ -86,22 +86,6 @@ RSpec.configure do |config|
 
     end
   end
-
-  # Under Opal, exclude specs that require native-only adapters,
-  # filesystem, subprocess, schema compilation, or liquid templates.
-  if RUBY_ENGINE == "opal"
-    config.filter_run_excluding(
-      :native_adapter,
-      :native_fs,
-      :subprocess,
-      :performance,
-      :examples,
-      :consistency,
-      :xsd_schema,
-      :relaxng,
-      :liquid,
-    )
-  end
 end
 
 # configuration example
@@ -114,9 +98,7 @@ require_relative "support/test_adapter_config"
 # require_relative "../lib/lutaml/model/toml_adapter/toml_rb_adapter"
 
 Lutaml::Model::Config.configure do |config|
-  config.xml_adapter_type  = if RUBY_ENGINE == "opal"
-                               :oga
-                             elsif ENV["XML_ADAPTER"]
+  config.xml_adapter_type  = if ENV["XML_ADAPTER"]
                                ENV["XML_ADAPTER"].to_sym
                              else
                                :nokogiri
@@ -124,11 +106,10 @@ Lutaml::Model::Config.configure do |config|
   config.hash_adapter_type = :standard
   config.json_adapter_type = :standard
   config.yaml_adapter_type = :standard
-  # toml_rb uses native ext; not registered as a lutaml format under Opal.
-  config.toml_adapter_type = :toml_rb unless RUBY_ENGINE == "opal"
+  config.toml_adapter_type = :toml_rb
 end
 
-# Configure Canon for XML equivalence testing (Canon is not loaded under Opal)
+# Configure Canon for XML equivalence testing
 if defined?(Canon::Config)
   Canon::Config.configure do |config|
     config.xml.match.profile = :spec_friendly

@@ -1,6 +1,6 @@
 name: js-pr-check
 
-# On PRs that touch lib/, Gemfile, Rakefile, or .gitmodules, fire a
+# On PRs that touch lib/, Gemfile, Rakefile, or the gemspec, fire a
 # repository_dispatch at lutaml-model-js so it builds a test artifact
 # and runs the JS smoke tests against the PR head. Does NOT publish.
 # Catches JS regressions before the Ruby PR merges.
@@ -19,7 +19,6 @@ on:
       - 'Gemfile'
       - 'gemspec'
       - 'Rakefile'
-      - '.gitmodules'
       - '.github/workflows/js-pr-check.yml'
   workflow_dispatch:
     inputs:

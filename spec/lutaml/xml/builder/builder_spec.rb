@@ -196,24 +196,6 @@ RSpec.describe "XML Builder consistency" do
     let(:engine) { :oga }
 
     it_behaves_like "a consistent XML builder"
-
-    it "defaults namespace validation to lenient under Opal" do
-      allow(Lutaml::Model::RuntimeCompatibility).to receive(:opal?)
-        .and_return(true)
-
-      builder = Lutaml::Xml::Builder::Base.build(engine: engine) do |xml|
-        xml.create_and_add_element(
-          "root",
-          attributes: {
-            "xmlns" => "-//OASIS//DTD XML Exchange Table Model 19990315//EN",
-          },
-        )
-      end
-
-      expect(builder.to_xml).to include(
-        'xmlns="-//OASIS//DTD XML Exchange Table Model 19990315//EN"',
-      )
-    end
   end
 
   describe "on :rexml" do

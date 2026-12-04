@@ -42,10 +42,7 @@ module Lutaml
       # - A hit returns before the wrapped body runs, so option-hash
       #   mutations the body performs on a miss (e.g. consuming :adapter)
       #   do not happen on a hit.
-      # - Caching is disabled under Opal: keys need native Marshal/Digest.
       module ConversionCaching
-        NATIVE_RUNTIME = !Lutaml::Model::RuntimeCompatibility.opal?
-
         UNMARSHALABLE_IVAR = :@__lutaml_conversion_cache_unmarshalable
 
         def cache_conversions
@@ -75,8 +72,7 @@ module Lutaml
         end
 
         def conversion_cache_store(options)
-          unless NATIVE_RUNTIME && conversion_caching_enabled? &&
-              options.is_a?(::Hash)
+          unless conversion_caching_enabled? && options.is_a?(::Hash)
             return
           end
 

@@ -52,13 +52,10 @@ module Lutaml
       # require is still in flight makes concurrent-ruby's optional
       # native-extension requires raise inside RubyGems' unresolved-tree
       # resolution, which walks every installed gem on gem-heavy machines.
-      RESOLVE_CACHE = if Lutaml::Model.opal?
-                        {}
-                      else
-                        Lutaml::Model::RuntimeCompatibility
-                          .require_native("concurrent")
-                        Concurrent::Map.new
-                      end
+      RESOLVE_CACHE = begin
+        Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
+        Concurrent::Map.new
+      end
 
       # Clear the resolve_for_child cache.
       # Called from add_fallback and GlobalContext.clear_caches.
@@ -86,30 +83,22 @@ module Lutaml
       # @param parent_register [Symbol, String, nil] The parent's register/context ID
       # @return [Symbol, nil] The register ID to use for the child
       def self.resolve_for_child(child_class, parent_register)
-        if Lutaml::Model.opal?
-          per_class = RESOLVE_CACHE[child_class] # rubocop:todo Style/IdenticalConditionalBranches
-          return per_class[parent_register] if per_class&.key?(parent_register)
+        # Read-first: Concurrent::Map#compute_if_absent takes the mutex
+        # on EVERY call, hits included — 1.35 M synchronized blocks per
+        # ISO-13849 parse for answers that never change. The plain #[]
+        # read is lock-free; nil is a valid cached answer, hence key?.
+        # Nested maps: class → register → result. Every hop keys on a
+        # stable object (Class / Symbol), so the hot lookup allocates
+        # nothing — the flat [object_id, register] array key cost one
+        # Array per call, six per parsed element.
+        per_class = RESOLVE_CACHE[child_class]
+        return per_class[parent_register] if per_class&.key?(parent_register)
 
-          (RESOLVE_CACHE[child_class] ||= {})[parent_register] =
-            _resolve_for_child_uncached(child_class, parent_register)
-        else
-          # Read-first: Concurrent::Map#compute_if_absent takes the mutex
-          # on EVERY call, hits included — 1.35 M synchronized blocks per
-          # ISO-13849 parse for answers that never change. The plain #[]
-          # read is lock-free; nil is a valid cached answer, hence key?.
-          # Nested maps: class → register → result. Every hop keys on a
-          # stable object (Class / Symbol), so the hot lookup allocates
-          # nothing — the flat [object_id, register] array key cost one
-          # Array per call, six per parsed element.
-          per_class = RESOLVE_CACHE[child_class] # rubocop:todo Style/IdenticalConditionalBranches
-          return per_class[parent_register] if per_class&.key?(parent_register)
-
-          per_class = RESOLVE_CACHE.compute_if_absent(child_class) do
-            Concurrent::Map.new
-          end
-          per_class.compute_if_absent(parent_register) do
-            _resolve_for_child_uncached(child_class, parent_register)
-          end
+        per_class = RESOLVE_CACHE.compute_if_absent(child_class) do
+          Concurrent::Map.new
+        end
+        per_class.compute_if_absent(parent_register) do
+          _resolve_for_child_uncached(child_class, parent_register)
         end
       end
 
