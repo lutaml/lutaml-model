@@ -1709,6 +1709,10 @@ instance_object = nil)
       def valid_polymorphic_type?(value)
         return value.is_a?(type) unless has_polymorphic_list?
 
+        # A list of String names alone restricts nothing beyond the
+        # declared base: the names are never resolved (#1306).
+        return value.is_a?(type) if polymorphic_names_only?
+
         return true if polymorphic_scalar_member?(value)
         return false unless value.is_a?(Serialize)
 
@@ -1719,12 +1723,15 @@ instance_object = nil)
 
       # Definition-time contract for the polymorphic list: an entry that can
       # never match anything — a Symbol other than :array — fails the
-      # declaration instead of surfacing at serialization (#1292).
+      # declaration instead of surfacing at serialization (#1292). A String
+      # is the lazy type-name form a String attribute type takes; its class
+      # may not be loaded at declaration time, so it is accepted here and
+      # the list never resolves it (#1306).
       def validate_polymorphic_entries!(entries)
         return unless entries.is_a?(Array)
 
         entries.each do |entry|
-          next if entry.is_a?(Class) || entry == :array
+          next if entry.is_a?(Class) || entry.is_a?(String) || entry == :array
 
           raise ArgumentError,
                 "polymorphic entry #{entry.inspect} is not a type: use a " \
@@ -1734,6 +1741,11 @@ instance_object = nil)
 
       def has_polymorphic_list?
         options[:polymorphic]&.is_a?(Array)
+      end
+
+      def polymorphic_names_only?
+        list = options[:polymorphic]
+        list.any?(String) && list.none?(Class)
       end
     end
   end
