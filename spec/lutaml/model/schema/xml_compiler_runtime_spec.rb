@@ -52,6 +52,26 @@ RSpec.describe "runtime XSD class loading" do
     end
   end
 
+  # `use="required"` on an xs:attribute compiles to a required model
+  # attribute, so an instance the schema forbids fails validation.
+  it "carries use=\"required\" through to the generated attribute" do
+    Dir.mktmpdir do |dir|
+      Lutaml::Model::Schema.from_xml(
+        xsd, output_dir: File.join(dir, "required_attribute_models"),
+             load_classes: true
+      )
+
+      expect(RequiredAttributeModels::EntryType.attributes[:id].options[:required])
+        .to be true
+
+      missing = RequiredAttributeModels::EntryType.from_xml(
+        "<entry><name>Alpha</name><year>2024</year></entry>",
+      )
+      expect { missing.validate! }
+        .to raise_error(Lutaml::Model::ValidationError, /id/)
+    end
+  end
+
   # Anonymous (inline) complexTypes get CT_-prefixed internal names;
   # the generated classes must still (a) map skippable XSD built-ins
   # like xs:int to Lutaml primitives and (b) serialize the owning
