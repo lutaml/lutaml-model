@@ -223,6 +223,128 @@ RSpec.describe "KV group-then-bulk hydration" do
       expect(ranged.from_hash("tags" => %w[a b]).tags).to eq(%w[a b])
     end
 
+    it "plans a class-level discriminator and hydrates concrete children" do
+      # The `_class` shape: a scalar attribute flagged polymorphic_class
+      # whose rule carries the class map. The discriminator is a scalar
+      # row; the concrete child class comes from each document.
+      shape = Class.new(Lutaml::Model::Serializable) do
+        attribute :kind, :string, polymorphic_class: true
+        attribute :name, :string
+        hsh do
+          map "kind", to: :kind, polymorphic_map: {
+            "KvGroup::Circle" => "KvGroup::Circle",
+            "KvGroup::Square" => "KvGroup::Square",
+            "KvGroup::Shape" => "KvGroup::Shape",
+          }
+          map "name", to: :name
+        end
+      end
+      circle = Class.new(shape) do
+        attribute :radius, :integer
+        hsh do
+          map "kind", to: :kind
+          map "name", to: :name
+          map "radius", to: :radius
+        end
+      end
+      square = Class.new(shape) do
+        attribute :side, :integer
+        hsh do
+          map "kind", to: :kind
+          map "name", to: :name
+          map "side", to: :side
+        end
+      end
+      sheet = Class.new(Lutaml::Model::Serializable) do
+        attribute :shapes, shape, collection: true
+        attribute :first, shape
+        hsh do
+          map "shapes", to: :shapes
+          map "first", to: :first
+        end
+      end
+      stub_const("KvGroup::Shape", shape)
+      stub_const("KvGroup::Circle", circle)
+      stub_const("KvGroup::Square", square)
+      stub_const("KvGroup::Sheet", sheet)
+
+      expect(shape.attributes[:kind].polymorphic?).to be(true)
+      expect(Lutaml::KeyValue::Transform.kv_group_plan(sheet, :hash,
+                                                       :default)).to be_truthy
+
+      doc = {
+        "shapes" => [
+          { "kind" => "KvGroup::Circle", "name" => "c", "radius" => 2 },
+          { "kind" => "KvGroup::Square", "name" => "s", "side" => 3 },
+          # The fallthrough: an entry resolving to the declared type
+          # itself hydrates through the declared type's own rows.
+          { "kind" => "KvGroup::Shape", "name" => "bare" },
+        ],
+        "first" => { "kind" => "KvGroup::Square", "name" => "f", "side" => 1 },
+      }
+      sheet_built = sheet.from_hash(doc)
+
+      expect(sheet_built.shapes.map(&:class)).to eq([circle, square, shape])
+      expect(sheet_built.shapes.map(&:to_hash)).to eq(doc["shapes"])
+      expect(sheet_built.first).to be_a(square)
+      expect(sheet_built.first.side).to eq(1)
+      expect(sheet_built.shapes.first.lutaml_parent).to equal(sheet_built)
+      expect(sheet_built.to_hash).to eq(doc)
+    end
+
+    it "takes the walk per document when a discriminator names an ineligible class" do
+      shape = Class.new(Lutaml::Model::Serializable) do
+        attribute :kind, :string, polymorphic_class: true
+        hsh do
+          map "kind", to: :kind, polymorphic_map: {
+            "KvGroup::RangedShape" => "KvGroup::RangedShape",
+            "KvGroup::PlainShape" => "KvGroup::PlainShape",
+          }
+        end
+      end
+      ranged_shape = Class.new(shape) do
+        attribute :tags, :string, collection: 1..2
+        hsh do
+          map "kind", to: :kind
+          map "tags", to: :tags
+        end
+      end
+      plain_shape = Class.new(shape) do
+        attribute :label, :string
+        hsh do
+          map "kind", to: :kind
+          map "label", to: :label
+        end
+      end
+      sheet = Class.new(Lutaml::Model::Serializable) do
+        attribute :shapes, shape, collection: true
+        hsh { map "shapes", to: :shapes }
+      end
+      stub_const("KvGroup::ShapeBase", shape)
+      stub_const("KvGroup::RangedShape", ranged_shape)
+      stub_const("KvGroup::PlainShape", plain_shape)
+      stub_const("KvGroup::MixedSheet", sheet)
+
+      # The holder is eligible; the ineligible concrete class is a
+      # per-document verdict (its range collection keeps the walk).
+      expect(Lutaml::KeyValue::Transform.kv_group_plan(sheet, :hash,
+                                                       :default)).to be_truthy
+      expect(Lutaml::KeyValue::Transform.kv_group_plan(ranged_shape, :hash,
+                                                       :default)).to be(false)
+      expect(Lutaml::KeyValue::Transform.kv_group_plan(plain_shape, :hash,
+                                                       :default)).to be_truthy
+
+      doc = { "shapes" => [
+        { "kind" => "KvGroup::RangedShape", "tags" => %w[a b] },
+        { "kind" => "KvGroup::PlainShape", "label" => "p" },
+      ] }
+      built = sheet.from_hash(doc)
+
+      expect(built.shapes.map(&:class)).to eq([ranged_shape, plain_shape])
+      expect(built.shapes.map(&:to_hash)).to eq(doc["shapes"])
+      expect(built.to_hash).to eq(doc)
+    end
+
     it "compiles self-referential models as a plan referencing itself (#1297)" do
       node = Class.new(Lutaml::Model::Serializable) do
         attribute :name, :string
