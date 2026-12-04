@@ -18,9 +18,6 @@ module Lutaml
         def self.build(options = {})
           engine = options.delete(:engine) || Lutaml::Xml.moxml_engine
           context = Moxml.new(engine)
-          if Lutaml::Model.opal?
-            context.config.namespace_validation_mode = :lenient
-          end
 
           encoding_value = options.delete(:encoding)
           context.config.default_indent = options.delete(:indent) if options.key?(:indent)

@@ -16,40 +16,31 @@ module Lutaml
       # rules — attribute, derived/valid flags, and #765 group-skip —
       # keyed on the mapping's finalize version so late changes rebuild.
       # The loop body used to re-derive these per parsed instance.
-      # Concurrent::Map under threaded MRI, plain Hash under Opal
-      # (Concurrent is unavailable there); class identity keys either.
+      # Concurrent::Map; class identity keys.
       # Concurrent is required here (not at boot) so its first load never
       # happens inside RubyGems' unresolved-tree resolution (see
       # TransformationRegistry#initialize).
-      RULE_RECORDS = if Lutaml::Model.opal?
-                       {}
-                     else
-                       Lutaml::Model::RuntimeCompatibility
-                         .require_native("concurrent")
-                       Concurrent::Map.new # rubocop:disable Lint/HashCompareByIdentity
-                     end
+      RULE_RECORDS = begin
+        Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
+        Concurrent::Map.new # rubocop:disable Lint/HashCompareByIdentity
+      end
 
       # Namespaced rule name -> [local_name, rule_uri]. Pure string
       # splitting, deterministic per spelling, shared across parses.
-      # Concurrent::Map under threaded MRI, plain Hash under Opal.
-      NAMESPACED_NAME_PARTS = if Lutaml::Model.opal?
-                                {}
-                              else
-                                Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
-                                Concurrent::Map.new
-                              end
+      NAMESPACED_NAME_PARTS = begin
+        Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
+        Concurrent::Map.new
+      end
 
       # Rule name -> its local suffix after the last colon. The
       # cross-namespace fallback probes this suffix per rule name per
       # child per element (11M substring mints on a 2M-node parse);
       # the suffix is static per spelling, so it is shared here with
       # the same backing as NAMESPACED_NAME_PARTS.
-      RULE_LOCAL_NAMES = if Lutaml::Model.opal?
-                           {}
-                         else
-                           Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
-                           Concurrent::Map.new
-                         end
+      RULE_LOCAL_NAMES = begin
+        Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
+        Concurrent::Map.new
+      end
       include NestedCollectionAttribute
 
       # Performance: Frozen empty hash to reduce allocations
@@ -955,7 +946,6 @@ _effective_register)
       def decode_html_entities_value(value, enabled)
         return value if value.nil? || !value.is_a?(String)
         return value unless enabled
-        return value if Lutaml::Model.opal?
 
         Lutaml::Xml::HtmlEntities.decode(value)
       end
@@ -971,7 +961,7 @@ _effective_register)
         version = mapping&.rule_records_version.to_i
         per_class = RULE_RECORDS[model_class.object_id] # rubocop:disable Lint/HashCompareByIdentity
         unless per_class
-          per_class = Lutaml::Model.opal? ? {} : Concurrent::Map.new
+          per_class = Concurrent::Map.new
           RULE_RECORDS[model_class.object_id] = per_class # rubocop:disable Lint/HashCompareByIdentity
         end
         cached = per_class[register]

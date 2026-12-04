@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
-# Opal has no `weakref` stdlib; runtime_compatibility.rb provides a stub.
-require "weakref" unless Lutaml::Model.opal?
+# The index holds WeakRef entries, so the instances they point at go
+# out of scope with the GC rather than with the store.
+require "weakref"
 
 module Lutaml
   module Model
@@ -15,18 +16,12 @@ module Lutaml
       # cumulatively for the class).
       COMPACTION_INTERVAL = 1000
 
-      WeakBucket = if Lutaml::Model.opal?
-                     # Opal has neither WeakRef nor ObjectSpace::WeakMap; documents in
-                     # the browser are small, so strong references are the fallback.
-                     ::Hash
-                   else
-                     # CRuby: WeakMap holds keys weakly with zero Ruby-level
-                     # allocation per insert and no per-object finalizer — the WeakRef
-                     # approach allocated one finalizer-registering object per
-                     # instance (lutaml-model#695) and dominated GC cycles on
-                     # instance-heavy parses.
-                     ::ObjectSpace::WeakMap
-                   end
+      # WeakMap holds keys weakly with zero Ruby-level allocation per
+      # insert and no per-object finalizer — the WeakRef approach
+      # allocated one finalizer-registering object per instance
+      # (lutaml-model#695) and dominated GC cycles on instance-heavy
+      # parses.
+      WeakBucket = ::ObjectSpace::WeakMap
 
       class << self
         def instance
@@ -210,9 +205,7 @@ module Lutaml
 
       def live_objects_for(bucket)
         # WeakMap#each_key requires a block on CRuby; WeakMap#each
-        # yields key/value pairs, and Hash buckets enumerate the same
-        # way (value is `true` for WeakMap, the object for the Opal
-        # fallback keyed by object identity).
+        # yields key/value pairs (value is `true` for WeakMap).
         bucket.map { |key, _value| key }
       end
 

@@ -29,18 +29,12 @@ module Lutaml
         self,
         ConcurrentMapCache: "#{__dir__}/cached_type_resolver/concurrent_map_cache",
       )
-      autoload :MutexHashCache,
-               "#{__dir__}/cached_type_resolver/mutex_hash_cache"
 
       # @return [Object] The delegate resolver (typically TypeResolver)
       attr_reader :delegate, :cache_backend
 
       def self.default_cache_backend
-        if Lutaml::Model.opal?
-          MutexHashCache.new
-        else
-          ConcurrentMapCache.new
-        end
+        ConcurrentMapCache.new
       end
 
       # Create a new CachedTypeResolver.

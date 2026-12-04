@@ -294,12 +294,8 @@ module Lutaml
           end
 
           # Default key-value adapter loading
-          adapter_path = if Lutaml::Model.opal?
-                           "lutaml/key_value/adapter/#{adapter}/#{type}"
-                         else
-                           File.join(File.dirname(__FILE__), "../key_value/adapter",
-                                     adapter, type)
-                         end
+          adapter_path = File.join(File.dirname(__FILE__), "../key_value/adapter",
+                                   adapter, type)
           require adapter_path
         rescue LoadError => e
           # Chain the cause so a missing engine gem is named, not masked.
@@ -452,7 +448,6 @@ module Lutaml
         # instead of a clean standard-lane parse (#978).
         def detect_yeptris_kv_adapter(format)
           default = metadata.dig(format, :default)
-          return default if Lutaml::Model.opal?
           return default unless Utils.safe_load("yeptris", :Yeptris)
 
           load_adapter(format, :yeptris).available? ? :yeptris : default
@@ -461,7 +456,7 @@ module Lutaml
         # Detect available XML adapter.
         #
         # Delegates to moxml which is the authority on XML adapter
-        # availability and platform constraints (Opal, MRI, etc.).
+        # availability and platform constraints.
         #
         # @return [Symbol] adapter type name
         def detect_xml_adapter
@@ -472,8 +467,6 @@ module Lutaml
         #
         # @return [Symbol, nil] :teptris, :tomlib, :toml_rb, or nil
         def detect_toml_adapter
-          return nil if Lutaml::Model.opal?
-
           # teptris 0.2.12+ parses ~3x and dumps ~8x faster than
           # tomlib and ships prebuilts for every platform (mingw-ucrt
           # restored in 0.2.4+) — native TOML on Windows retires the

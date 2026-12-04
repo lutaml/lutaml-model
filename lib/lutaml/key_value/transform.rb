@@ -156,17 +156,13 @@ module Lutaml
       # :scalar, :model, :child_map or :unmapped; child_rows is the child
       # model's own row set. A recursive model graph compiles as a
       # self-referential plan: child_rows may be the plan itself.
-      # Concurrent::Map under threaded MRI, plain Hash under Opal
-      # (Concurrent is unavailable there) — the RULE_RECORDS pattern.
+      # Concurrent::Map — the RULE_RECORDS pattern.
       # Writes are idempotent (the same deterministic plan is computed),
       # so a lost race costs a duplicate build, never a wrong value.
-      KV_GROUP_PLANS = if Lutaml::Model.opal?
-                         {}
-                       else
-                         Lutaml::Model::RuntimeCompatibility
-                           .require_native("concurrent")
-                         Concurrent::Map.new
-                       end
+      KV_GROUP_PLANS = begin
+        Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
+        Concurrent::Map.new
+      end
 
       # [model class, register, format, generation] -> { rule => plan }.
       # Class-level, generation-retired: the whole dispatch table for a
@@ -176,13 +172,10 @@ module Lutaml
       # node (~12 predicate calls plus a key array per rule per node;
       # 154k+154k allocations per heroku.json parse). Same
       # idempotent-write pattern as KV_GROUP_PLANS.
-      KV_WALK_PLANS = if Lutaml::Model.opal?
-                        {}
-                      else
-                        Lutaml::Model::RuntimeCompatibility
-                          .require_native("concurrent")
-                        Concurrent::Map.new
-                      end
+      KV_WALK_PLANS = begin
+        Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
+        Concurrent::Map.new
+      end
 
       def self.kv_group_plan(model_class, format, register)
         # Context generation: specs (and apps) reset registers between

@@ -20,12 +20,7 @@ module Lutaml
       #   "nokogiri_adapter") — informational; all types share the
       #   one adapter file
       def self.load_adapter_file(_adapter, _type)
-        adapter_path = if Lutaml::Model.opal?
-                         "lutaml/xml/adapter/#{ADAPTER_FILE}"
-                       else
-                         File.join(File.dirname(__FILE__), "adapter",
-                                   ADAPTER_FILE)
-                       end
+        adapter_path = File.join(File.dirname(__FILE__), "adapter", ADAPTER_FILE)
         require adapter_path
       rescue LoadError => e
         raise Lutaml::Model::UnknownAdapterTypeError.new("xml", ADAPTER_FILE),

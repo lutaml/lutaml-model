@@ -94,11 +94,7 @@ module Lutaml
         # add minutes to process boot
         Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
         @transformations = {} # Cache for transformation instances (mutex-protected for cycle detection)
-        @mappings = if Lutaml::Model.opal?
-                      {}
-                    else
-                      Concurrent::Map.new
-                    end
+        @mappings = Concurrent::Map.new
         @mutex = Mutex.new
         @building_threads = {} # Track which thread is building each transformation
         @condition = ConditionVariable.new
@@ -199,10 +195,10 @@ module Lutaml
       end
 
       # Inner cache level container matching the outer map's engine
-      # (Concurrent::Map under GVL-threaded MRI, plain Hash under Opal).
+      # (Concurrent::Map under GVL-threaded MRI).
       def new_inner_map
         Lutaml::Model::RuntimeCompatibility.require_native("concurrent")
-        Lutaml::Model.opal? ? {} : ::Concurrent::Map.new
+        ::Concurrent::Map.new
       end
 
       # Clear all cached data (transformations and mappings).

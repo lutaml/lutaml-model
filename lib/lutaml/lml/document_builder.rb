@@ -7,8 +7,8 @@ module Lutaml
     class DocumentBuilder
       # Default registry: builder keys → LML model classes. Built lazily
       # (method, not load-time constant): the model classes live in the
-      # boot's later sections, and eager evaluation breaks Opal's
-      # sequential require order.
+      # boot's later sections, and eager evaluation would load them
+      # before they are defined.
       def self.default_registry
         @default_registry ||= {
           document: ::Lutaml::Lml::Document,

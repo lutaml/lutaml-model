@@ -5,22 +5,8 @@ source "https://rubygems.org"
 # Specify your gem's dependencies in lutaml-model.gemspec
 gemspec
 
-# Opal-compatible forks of oga and ruby-ll. The forks add pure-Ruby lexer
-# and driver fallbacks (under ext/pureruby/) plus an Opal-aware conditional
-# in lib/oga.rb / lib/ll/setup.rb that selects the pure-Ruby implementation
-# when RUBY_PLATFORM == 'opal'. Under CRuby/JRuby the forks behave
-# identically to upstream (the conditional falls through to liboga/libll).
-# The vendored forks are Opal-compatibility shims (pure-Ruby lexer)
-# used by the Opal CI leg ONLY (LUTAML_OPAL_FORKS=1 in opal.yml) —
-# #835 step 2. Every MRI leg runs against released oga/ruby-ll; the
-# forks' C extension is upstream's and adds nothing under MRI.
-if ENV["LUTAML_OPAL_FORKS"]
-  gem "oga", path: "vendor/opal-oga"
-  gem "ruby-ll", path: "vendor/opal-ruby-ll"
-else
-  gem "oga"
-  gem "ruby-ll"
-end
+gem "oga"
+gem "ruby-ll"
 
 # needed for liquid with ruby 3.4
 gem "base64"
@@ -70,9 +56,3 @@ gem "toml-rb"
 # ruby-prof works on all platforms including Windows (unlike stackprof)
 # Provides both CPU and memory profiling
 gem "ruby-prof", group: :development
-
-group :opal do
-  gem "opal", "~> 1.8"
-  gem "opal-rspec", "~> 1.0"
-  gem "opal-sprockets"
-end

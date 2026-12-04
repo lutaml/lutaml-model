@@ -1,9 +1,7 @@
 # frozen_string_literal: true
 
-unless RUBY_ENGINE == "opal"
-  require "fileutils"
-  require "tmpdir"
-end
+require "fileutils"
+require "tmpdir"
 
 module Lutaml
   module Model

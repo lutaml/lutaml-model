@@ -344,11 +344,9 @@ context_id = nil)
       end
 
       class << self
-        # Block form: avoids Opal's runtime string parsing requirement
-        # (MRI's class_eval(string) needs `require 'opal-parser'` at
-        # runtime under Opal, which isn't bundled). Closures are
-        # allocated once at file load, not per call, so the perf cost
-        # over the previous string form is negligible.
+        # Block form (no String class_eval). Closures are allocated
+        # once at file load, not per call, so the perf cost over a
+        # string form is negligible.
 
         class_eval do
           def registry

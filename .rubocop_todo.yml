@@ -37,7 +37,6 @@ Layout/AssignmentIndentation:
 # SupportedStylesAlignWith: either, start_of_block, start_of_line
 Layout/BlockAlignment:
   Exclude:
-    - 'lib/compat/opal/generate_boot.rb'
     - 'lib/lutaml/model/schema/file_writer.rb'
     - 'lib/lutaml/model/schema/renderers/mappings.rb'
     - 'lib/lutaml/model/schema/renderers/member_decls.rb'
@@ -54,7 +53,6 @@ Layout/BlockAlignment:
 # This cop supports safe autocorrection (--autocorrect).
 Layout/BlockEndNewline:
   Exclude:
-    - 'lib/compat/opal/generate_boot.rb'
     - 'lib/lutaml/model/schema/file_writer.rb'
     - 'lib/lutaml/model/schema/renderers/mappings.rb'
     - 'lib/lutaml/model/schema/renderers/member_decls.rb'
@@ -104,7 +102,6 @@ Layout/HashAlignment:
 # SupportedStylesAlignWith: start_of_line, relative_to_receiver
 Layout/IndentationWidth:
   Exclude:
-    - 'lib/compat/opal/generate_boot.rb'
     - 'lib/lutaml/model/schema/file_writer.rb'
     - 'lib/lutaml/model/schema/renderers/mappings.rb'
     - 'lib/lutaml/model/schema/renderers/member_decls.rb'
@@ -510,7 +507,6 @@ Security/MarshalLoad:
 # AllowedMethods: lambda, proc, it
 Style/BlockDelimiters:
   Exclude:
-    - 'lib/compat/opal/generate_boot.rb'
     - 'lib/lutaml/model/schema/file_writer.rb'
     - 'lib/lutaml/model/schema/renderers/mappings.rb'
     - 'lib/lutaml/model/schema/renderers/member_decls.rb'

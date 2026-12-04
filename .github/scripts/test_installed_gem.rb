@@ -3,25 +3,13 @@
 # Smoke test for the INSTALLED lutaml-model gem (parsanol-ruby
 # pattern, lutaml-model#833): runs against the gem's own load paths —
 # never the repo — and exercises the boot surface a packaging
-# regression would break: every format round-trip and the Opal boot
-# manifest's autoload coverage.
+# regression would break: every format round-trip.
 
 gem_root = Gem::Specification.find_by_name("lutaml-model").full_gem_path
 raise "installed lutaml-model not found" unless gem_root
 
 $LOAD_PATH.unshift(File.join(gem_root, "lib"))
 require "lutaml/model"
-
-# Boot manifest: every autoload in lib/compat/opal/lutaml_model_boot.rb
-# must resolve from the installed gem alone.
-boot = File.join(gem_root, "lib", "compat", "opal", "lutaml_model_boot.rb")
-if File.exist?(boot)
-  manifest = File.read(boot)
-  missing = manifest.scan(/autoload[^\n]*["']([^"']+)["']/).flatten.select do |path|
-    !File.exist?(File.join(gem_root, "lib", path))
-  end
-  raise "boot manifest references missing files: #{missing.inspect}" unless missing.empty?
-end
 
 class Smoke < Lutaml::Model::Serializable
   attribute :name, :string

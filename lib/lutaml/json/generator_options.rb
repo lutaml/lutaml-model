@@ -32,7 +32,6 @@ module Lutaml
       ].freeze
 
       # Additive, so a json release that adds an option needs no change here.
-      # Opal's JSON shim has no State class, hence the guard.
       DERIVED_PERMITTED =
         if defined?(::JSON::State)
           accessors = ::JSON::State.instance_methods(false).grep(/\A[a-z_][a-z0-9_]*=\z/)
