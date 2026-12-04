@@ -803,16 +803,13 @@ RSpec.describe "MixedContent" do
       describe ".from_xml" do
         let(:expected_nokogiri_content) do
           # Moxml resolves numeric character references (&#x2014;, &#xA9;) to
-          # their Unicode characters, matching Oga/Rexml behavior. Raw Nokogiri
+          # their Unicode characters, matching the Rexml behavior. Raw Nokogiri
           # preserved numeric refs via native serialization, but the resolved
           # form is semantically identical.
           "B <p>R&amp;C</p>\n    C <p>J\u{2014}C</p>\n    O <p>A &amp; B </p>\n    F <p>Z \u{A9}S</p>"
         end
         let(:expected_ox_content) do
           "B <p>R&amp;C</p> C <p>J—C</p> O <p>A &amp; B </p> F <p>Z ©S</p>"
-        end
-        let(:expected_oga_content) do
-          "B <p>R&amp;C</p>\n    C <p>J—C</p>\n    O <p>A &amp; B </p>\n    F <p>Z ©S</p>"
         end
         let(:expected_rexml_content) do
           "B <p>R&amp;C</p>\n    C <p>J—C</p>\n    O <p>A &amp; B </p>\n    F <p>Z ©S</p>"
@@ -851,18 +848,6 @@ RSpec.describe "MixedContent" do
           XML
         end
 
-        let(:expected_oga_xml) do
-          <<~XML
-            <SpecialCharContentWithRawOptionAndMixedOption>
-              <special> B <p>R&amp;C</p>
-                C <p>J—C</p>
-                O <p>A &amp; B </p>
-                F <p>Z ©S</p>
-              </special>
-            </SpecialCharContentWithRawOptionAndMixedOption>
-          XML
-        end
-
         let(:expected_rexml_xml) do
           <<~XML
             <SpecialCharContentWithRawOptionAndMixedOption>
@@ -881,9 +866,9 @@ RSpec.describe "MixedContent" do
 
           expected_xml = send(:"expected_#{adapter_class.type}_xml")
 
-          # Ox and Oga normalize whitespace in mixed content per XML spec (semantically equivalent)
+          # Ox normalizes whitespace in mixed content per XML spec (semantically equivalent)
           # Canon can't compare whitespace-normalized XML, so we normalize both sides
-          if [Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:ox), Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:oga)].include?(adapter_class)
+          if adapter_class == Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:ox)
             normalize = ->(str) {
               str.gsub(/\s+/, " ").gsub(/\s*</, "<").gsub(/>\s*/, ">").strip
             }
@@ -921,7 +906,6 @@ RSpec.describe "MixedContent" do
       describe ".to_xml" do
         let(:expected_nokogiri_xml) { "B <p>R&amp;C</p>" }
         let(:expected_ox_xml) { "B <p>R&amp;C</p>" }
-        let(:expected_oga_xml) { "B <p>R&amp;C</p>" }
         let(:expected_rexml_xml) { "B <p>R&amp;C</p>" }
 
         it "serializes special char mixed content correctly" do
@@ -957,9 +941,6 @@ RSpec.describe "MixedContent" do
       describe ".to_xml" do
         let(:expected_xml) do
           "<TextualSupport>\n  <value>&lt;computer security&gt; type of operation specified by an access right</value>\n</TextualSupport>"
-        end
-        let(:expected_oga_xml) do
-          "<TextualSupport><value>&lt;computer security&gt; type of operation specified by an access right</value></TextualSupport>"
         end
 
         it "serializes special char mixed content correctly" do
@@ -1007,15 +988,11 @@ RSpec.describe "MixedContent" do
 
         context "when encoding: nil xml" do
           let(:expected_encoding_nil_nokogiri_xml) do
-            # Moxml resolves numeric character references to Unicode,
-            # matching Oga/Rexml behavior (see expected_encoding_nil_oga_xml).
+            # Moxml resolves numeric character references to Unicode.
             "\u{2211}computer security\u{220F} type of \u{200B} operation specified \u{B5} by an access right"
           end
           let(:expected_encoding_nil_ox_xml) do
             "<HexCode> \xE2\x88\x91computer security\xE2\x88\x8F type of \xE2\x80\x8B operation specified \xC2\xB5 by an access right </HexCode>\n".force_encoding("ASCII-8BIT")
-          end
-          let(:expected_encoding_nil_oga_xml) do
-            "<HexCode>\n  ∑computer security∏ type of ​ operation specified µ by an access right\n</HexCode>"
           end
 
           it "serializes special char mixed content correctly with encoding: nil to get hexcode" do
@@ -1026,8 +1003,6 @@ RSpec.describe "MixedContent" do
                                 expected_encoding_nil_nokogiri_xml
                               elsif adapter_class == Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:ox)
                                 expected_encoding_nil_ox_xml
-                              else
-                                expected_encoding_nil_oga_xml
                               end
 
             expect(parsed.encoding).to be_nil
@@ -1078,11 +1053,7 @@ RSpec.describe "MixedContent" do
             parsed = MixedContentSpec::Shift.from_xml(fixture,
                                                       encoding: "Shift_JIS")
             serialized = parsed.to_xml
-            expected = if adapter_class.type == "oga"
-                         fixture.gsub(/\s+/, "")
-                       else
-                         fixture.strip
-                       end
+            expected = fixture.strip
             expect(serialized.strip).to eq(expected)
           end
 
@@ -1155,11 +1126,7 @@ RSpec.describe "MixedContent" do
             parsed = MixedContentSpec::Latin.from_xml(fixture,
                                                       encoding: "ISO-8859-1")
             serialized = parsed.to_xml
-            expected_xml = if adapter_class == Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:oga)
-                             "<note><to>José</to><from>Müller</from><heading>Reminder</heading></note>"
-                           else
-                             "<note>\n  <to>José</to>\n  <from>Müller</from>\n  <heading>Reminder</heading>\n</note>"
-                           end
+            expected_xml = "<note>\n  <to>José</to>\n  <from>Müller</from>\n  <heading>Reminder</heading>\n</note>"
             expect(serialized.encode("UTF-8").strip).to be_xml_equivalent_to(expected_xml.encode("UTF-8"))
           end
         end
@@ -1486,13 +1453,6 @@ RSpec.describe "MixedContent" do
 
   describe Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:ox) do
     if TestAdapterConfig.adapter_enabled?(:ox)
-      it_behaves_like "mixed content behavior",
-                      described_class
-    end
-  end
-
-  describe Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:oga) do
-    if TestAdapterConfig.adapter_enabled?(:oga)
       it_behaves_like "mixed content behavior",
                       described_class
     end

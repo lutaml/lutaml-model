@@ -22,7 +22,7 @@ The auto-detection order for each format:
 [cols="1,2",options="header"]
 |===
 | Format | Detection order
-| XML | `:nokogiri` → `:ox` → `:oga` → `:rexml`
+| XML | `:nokogiri` → `:ox` → `:rexml`
 | TOML | `:teptris` → `:tomlib` → `:toml_rb` (Windows: `:teptris` → `:toml_rb`)
 | JSON | `:standard` (always available)
 | YAML | `:standard` (always available)
@@ -70,11 +70,8 @@ When an adapter is needed for a format, `AdapterResolver` follows this chain:
 | `:ox`
 | Fastest performance. Native C extensions.
 
-| `:oga`
-| Pure Ruby. No compilation needed. Opal-compatible.
-
 | `:rexml`
-| Pure Ruby. Bundled with Ruby (default gem). Opal-compatible.
+| Pure Ruby. Bundled with Ruby (default gem).
 |===
 
 === JSON adapters
@@ -167,7 +164,7 @@ TIP: `with_adapter` is thread-safe — each thread has its own scope stack. Use 
 # Instead of this:
 around do |example|
   old = Config.xml_adapter
-  Config.xml_adapter_type = :oga
+  Config.xml_adapter_type = :ox
   example.run
 ensure
   Config.xml_adapter = old
@@ -175,7 +172,7 @@ end
 
 # Prefer this:
 around do |example|
-  Config.with_adapter(xml: :oga) { example.run }
+  Config.with_adapter(xml: :ox) { example.run }
 end
 ----
 
@@ -225,7 +222,7 @@ end
 
 If not explicitly configured, Lutaml::Model auto-detects on first use:
 
-* XML: `:nokogiri` if available, else `:ox` → `:oga` → `:rexml`
+* XML: `:nokogiri` if available, else `:ox` → `:rexml`
 * JSON: `:standard` (alias: `:standard_json`)
 * YAML: `:standard` (alias: `:standard_yaml`)
 * Hash: `:standard` (alias: `:standard_hash`)
@@ -264,8 +261,7 @@ end
 
 * **Nokogiri**: Most projects (default, best compatibility)
 * **Ox**: Performance-critical applications
-* **Oga**: Pure Ruby environments
-* **REXML**: No extra gems, pure Ruby (bundled with Ruby). Also used under Opal.
+* **REXML**: No extra gems, pure Ruby (bundled with Ruby).
 
 === Choose JSON adapter based on
 
@@ -278,36 +274,6 @@ end
 * **Teptris**: Bundled native engine — ~3x faster parse, ~8x faster dump than tomlib, every platform
 * **Tomlib**: Non-Windows projects without teptris (better performance)
 * **TomlRb**: Windows platforms without teptris (required due to tomlib incompatibility)
-
-== Opal runtime compatibility
-
-Lutaml::Model supports running under https://opalrb.com[Opal] (Ruby compiled to JavaScript) with some limitations. The library detects the runtime automatically via `Lutaml::Model::RuntimeCompatibility` and adapts its behavior accordingly.
-
-The XML parsing layer is provided by the https://github.com/lutaml/moxml[moxml] gem, which has been updated to support Opal. Under Opal, moxml uses the REXML adapter because Opal reimplements `strscan` and `stringio` in its stdlib, enabling REXML (pure Ruby) to compile cleanly to JavaScript.
-
-=== Adapter defaults on Opal
-
-[cols="1,2",options="header"]
-|===
-| Format | Behavior
-| XML | Only `:rexml` is available (auto-selected). Opal reimplements strscan/stringio in its stdlib, enabling REXML to compile to JavaScript.
-| JSON | Only `:standard` is available. Oj and MultiJson require native extensions.
-| YAML | `:standard` (Psych ships with Opal's stdlib).
-| TOML | **Not available.** Both tomlib and toml-rb depend on native extensions.
-| Hash | `:standard` (pure Ruby).
-|===
-
-=== Features unavailable on Opal
-
-The following features raise `NotImplementedError` when called under Opal:
-
-* `Lutaml::Model::Schema.to_xsd` -- XSD schema generation requires Nokogiri
-* `Lutaml::Model::Schema.to_relaxng` -- RELAX NG generation requires Nokogiri
-* `Lutaml::Model::Schema.from_xml` -- XML schema compilation is not supported
-* `Lutaml::Xml::Schema::Xsd::Base#to_formatted_xml` -- XSD formatted output requires the Canon gem
-* XPath queries -- REXML XPath requires features not yet supported by Opal's stdlib
-
-See the link:../guides/opal[Opal Usage Guide] for complete setup instructions and limitations.
 
 == See also
 

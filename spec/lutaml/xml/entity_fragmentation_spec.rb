@@ -563,12 +563,6 @@ RSpec.describe "XML Entity Fragmentation Issue #5" do
     end
   end
 
-  describe "with Oga adapter" do
-    if TestAdapterConfig.adapter_enabled?(:oga)
-      it_behaves_like "XML entity preservation", :oga
-    end
-  end
-
   describe "with Ox adapter" do
     if TestAdapterConfig.adapter_enabled?(:ox)
       it_behaves_like "XML entity preservation", :ox

@@ -239,7 +239,7 @@ This document provides a comprehensive architectural overview of LutaML::Model's
        ▼
 ┌──────────────────────────┐
 │  XML Parser              │
-│  (Nokogiri/Oga/Ox)       │
+│  (Nokogiri/Ox)       │    
 └──────┬───────────────────┘
        │
        ▼
@@ -942,12 +942,6 @@ xml_string = adapter.build_xml(
 # - apply_prefix(element_name, prefix)
 ```
 
-**OgaAdapter** (`oga_adapter.rb`):
-```ruby
-# Same interface as NokogiriAdapter
-# Uses Oga XML library
-```
-
 **OxAdapter** (`ox_adapter.rb`):
 ```ruby
 # Same interface as NokogiriAdapter
@@ -1271,7 +1265,7 @@ ns = register.namespace_for_prefix("po")  # => PoNamespace
 ```ruby
 # Configure adapter
 Lutaml::Model::Config.configure do |config|
-  config.xml_adapter = :nokogiri  # or :oga, :ox
+  config.xml_adapter = :nokogiri  # or :ox
 end
 
 # Used at runtime

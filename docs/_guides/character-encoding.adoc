@@ -25,9 +25,6 @@ on the adapter used.
 ** Nokogiri: `UTF-8`. The encoding is set to the default encoding of the Nokogiri library,
 which is `UTF-8`.
 
-** Oga: `UTF-8`. The encoding is set to the default encoding of the Oga library, which
-uses `UTF-8`.
-
 ** Ox: `ASCII-8bit`. The encoding is set to the default encoding of the Ox library, which uses
 `ASCII-8bit`.
 

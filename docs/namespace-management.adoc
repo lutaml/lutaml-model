@@ -1021,14 +1021,12 @@ This follows W3C XML Namespaces 1.0 §6.2 which states that child elements inher
 
 == Adapter Compatibility
 
-All four XML adapters (Nokogiri, Ox, Oga, REXML) now support the same namespace features:
+All XML adapters (Nokogiri, Ox, REXML) support the same namespace features:
 
-[cols="1,1,1,1,1"]
-|===
-| Feature | Nokogiri | Ox | Oga | REXML
+[cols="1,1,1,1"]|===
+| Feature | Nokogiri | Ox | REXML
 
 | Default namespace format
-| ✓
 | ✓
 | ✓
 | ✓
@@ -1037,10 +1035,8 @@ All four XML adapters (Nokogiri, Ox, Oga, REXML) now support the same namespace 
 | ✓
 | ✓
 | ✓
-| ✓
 
 | Namespace inheritance
-| ✓
 | ✓
 | ✓
 | ✓
@@ -1049,16 +1045,14 @@ All four XML adapters (Nokogiri, Ox, Oga, REXML) now support the same namespace 
 | ✓
 | ✓
 | ✓
-| ✓
 
 | Round-trip namespace preservation
 | ✓
 | ✓
 | ✓
-| ✓
 |===
 
-NOTE: All adapters now produce identical namespace output. The Oga adapter namespace issues that existed in earlier versions have been resolved.
+NOTE: All adapters now produce identical namespace output.
 
 == Related Documentation
 

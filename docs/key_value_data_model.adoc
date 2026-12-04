@@ -89,7 +89,7 @@ KeyValueDataModel mirrors the proven XmlDataModel architecture:
 | `KeyValueDataModel::KeyValueElement`
 
 | **Adapters**
-| Nokogiri, Ox, Oga
+| Nokogiri, Ox
 | StandardJson, MultiJson, Oj, StandardYaml, TomlRb, Tomlib
 
 | **Output**

@@ -95,7 +95,7 @@ RSpec.describe DefaultNamespaceSpec do
         # and namespace has element_form_default: :unqualified (W3C default),
         # so child is in BLANK namespace and MUST declare xmlns="".
         #
-        # All adapters (Nokogiri, Ox, Oga) now correctly add xmlns=""
+        # All adapters (Nokogiri, Ox) now correctly add xmlns=""
         # to explicitly place child in blank namespace.
         expect(xml).to include('xmlns="http://example.com/ns"')
         expect(xml).to include('<child xmlns="">Content</child>')
@@ -175,13 +175,6 @@ RSpec.describe DefaultNamespaceSpec do
 
   describe Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:ox) do
     if TestAdapterConfig.adapter_enabled?(:ox)
-      it_behaves_like "default namespace serialization",
-                      described_class
-    end
-  end
-
-  describe Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:oga) do
-    if TestAdapterConfig.adapter_enabled?(:oga)
       it_behaves_like "default namespace serialization",
                       described_class
     end

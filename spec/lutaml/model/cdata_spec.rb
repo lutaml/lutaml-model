@@ -335,17 +335,6 @@ RSpec.describe CdataSpec do
         XML
       end
 
-      let(:expected_oga_xml) do
-        "<CustomModelParent>" \
-          "<first_name><![CDATA[John]]></first_name>" \
-          "<last_name>Doe</last_name>" \
-          "<CustomModelChild>" \
-          "<street><![CDATA[Oxford Street]]></street>" \
-          "<city><![CDATA[London]]></city>" \
-          "</CustomModelChild>" \
-          "</CustomModelParent>"
-      end
-
       describe ".from_xml" do
         it "maps XML content to custom model using custom methods" do
           instance = parent_mapper.from_xml(input_xml)
@@ -366,9 +355,7 @@ RSpec.describe CdataSpec do
           instance = parent_mapper.from_xml(input_xml)
           result_xml = parent_mapper.to_xml(instance)
 
-          expected_output = if adapter_class == Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:oga)
-                              expected_oga_xml
-                            elsif adapter_class == Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:ox)
+          expected_output = if adapter_class == Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:ox)
                               expected_ox_xml
                             else
                               expected_nokogiri_xml
@@ -570,7 +557,7 @@ RSpec.describe CdataSpec do
     end
   end
 
-  %i[nokogiri ox oga rexml].each do |engine|
+  %i[nokogiri ox rexml].each do |engine|
     next unless TestAdapterConfig.adapter_enabled?(engine)
 
     describe "the :#{engine} lane" do

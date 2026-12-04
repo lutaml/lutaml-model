@@ -116,25 +116,21 @@ cached_resolver.resolve(:string, context)  # Resolves and caches
 cached_resolver.resolve(:string, context)  # Returns cached value
 ```
 
-**Cache backend**: Uses `ConcurrentMapCache` on native Ruby (lock-free via Concurrent::Map) or `MutexHashCache` on Opal (Mutex + Hash). The backend is selected automatically and can be overridden per-instance.
+**Cache backend**: Uses `ConcurrentMapCache` (lock-free via Concurrent::Map). The backend can be overridden per-instance.
 
 ### RuntimeCompatibility
 
-**Responsibility**: Abstracts runtime differences between native Ruby and Opal.
+**Responsibility**: The platform helpers the load-time wiring uses.
 
 ```ruby
-Lutaml::Model::RuntimeCompatibility.opal?   #=> false (native) / true (Opal)
-Lutaml::Model::RuntimeCompatibility.native?  #=> true  (native) / false (Opal)
-
-# Conditional autoload — only registers on native Ruby
+# Registers each constant's autoload on the namespace
 RuntimeCompatibility.autoload_native(self, OjAdapter: "path/to/oj_adapter")
 
-# Conditional require — skips on Opal
-RuntimeCompatibility.require_native("nokogiri", "ox")
-```
+# Requires each path
+RuntimeCompatibility.require_native("concurrent")
 
-On Opal, provides shim classes (`Mutex`, `ConditionVariable`, `Thread`) so
-code that references these compiles without errors.
+RuntimeCompatibility.windows?   #=> true on Windows
+```
 
 ### TypeSubstitution
 

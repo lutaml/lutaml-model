@@ -69,27 +69,6 @@ RSpec.describe "FPI Namespace Handling" do
     end
   end
 
-  context "with Oga adapter" do
-    before(:all) do
-      Lutaml::Model::Config.xml_adapter_type = :oga
-    end
-
-    it "converts FPI namespace to URN on serialization" do
-      xml = <<~XML
-        <table xmlns="-//OASIS//DTD XML Exchange Table Model 19990315//EN">
-          <entry>Data</entry>
-        </table>
-      XML
-
-      adapter_class = Lutaml::Model::Config.xml_adapter
-      doc = adapter_class.parse(xml)
-
-      output = doc.to_xml
-
-      expect(output).to include("urn:publicid:-//OASIS//DTD+XML+Exchange+Table+Model+19990315//EN")
-    end
-  end
-
   context "helper methods in BaseAdapter" do
     before(:all) do
       # Use any adapter to test the class methods

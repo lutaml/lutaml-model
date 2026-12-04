@@ -42,11 +42,6 @@ module Lutaml
               moxml_adapter: "Moxml::Adapter::Leptris",
               parse_error: "Moxml::ParseError",
             },
-            oga: {
-              requires: ["oga", "moxml/adapter/oga"],
-              moxml_adapter: "Moxml::Adapter::Oga",
-              parse_error: nil,
-            },
             ox: {
               requires: ["moxml/adapter/ox"],
               moxml_adapter: "Moxml::Adapter::Ox",

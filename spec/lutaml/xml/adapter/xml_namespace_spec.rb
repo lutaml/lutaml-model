@@ -512,13 +512,6 @@ RSpec.describe "XmlNamespace" do
     end
   end
 
-  describe Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:oga) do
-    if TestAdapterConfig.adapter_enabled?(:oga)
-      it_behaves_like "an XML namespace parser",
-                      described_class
-    end
-  end
-
   describe Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:rexml) do
     if TestAdapterConfig.adapter_enabled?(:rexml)
       it_behaves_like "an XML namespace parser",

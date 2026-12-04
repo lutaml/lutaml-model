@@ -5,9 +5,6 @@ source "https://rubygems.org"
 # Specify your gem's dependencies in lutaml-model.gemspec
 gemspec
 
-gem "oga"
-gem "ruby-ll"
-
 # needed for liquid with ruby 3.4
 gem "base64"
 gem "benchmark-ips"

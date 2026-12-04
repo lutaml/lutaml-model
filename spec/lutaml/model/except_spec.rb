@@ -215,13 +215,6 @@ RSpec.describe "Except" do
     it_behaves_like "xml", described_class
   end
 
-  describe Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:oga) do
-    if TestAdapterConfig.adapter_enabled?(:oga)
-      it_behaves_like "xml",
-                      described_class
-    end
-  end
-
   describe Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:ox) do
     if TestAdapterConfig.adapter_enabled?(:ox)
       it_behaves_like "xml",

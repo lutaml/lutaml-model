@@ -9,7 +9,7 @@ module Lutaml
     # Backs the `validate_xml_with` class macro (issue #264). Routing is
     # engine-agnostic through moxml (#1184): schemas compile and validate
     # on the CONFIGURED engine — `Moxml::XSD.supported?` answers without
-    # raising, and engines without a validator (ox, oga, rexml) fall back
+    # raising, and engines without a validator (ox, rexml) fall back
     # to the historical Nokogiri path, keeping its requirement error when
     # the gem is absent. The leptris engine carries a validator.
     #

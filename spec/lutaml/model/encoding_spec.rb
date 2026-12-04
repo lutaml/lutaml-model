@@ -269,13 +269,4 @@ RSpec.describe "XML Encoding Handling" do
       end
     end
   end
-
-  if defined?(Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:oga))
-    describe "with Oga adapter" do
-      if TestAdapterConfig.adapter_enabled?(:oga)
-        it_behaves_like "encoding behavior",
-                        Lutaml::Xml::Adapter::MoxmlAdapter.for_engine(:oga)
-      end
-    end
-  end
 end
