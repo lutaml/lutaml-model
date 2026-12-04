@@ -39,12 +39,29 @@ RSpec.configure do |config|
   # machinery follows the CURRENT config by design (#1184), which
   # turned that leak into order-dependent schema-suite failures —
   # the restore pins every example back to the spec_helper default.
+  #
+  # "Previous" has three shapes and each needs its own restore: a type
+  # name, a pre-resolved adapter class (the resolver records it under
+  # its internal fixed-adapter marker, which the type setter refuses),
+  # or nothing — the production lane, which a leaked pin must be
+  # UNSET from rather than left in place. Skipping the nil case let the
+  # first spec that pinned :nokogiri hand every later spec that engine:
+  # the suite then passed on output the production leptris lane never
+  # produced (cdata rules serialized as escaped text).
   config.around do |example|
     previous = Lutaml::Model::Config.xml_adapter_type
+    fixed = previous == Lutaml::Model::FIXED_ADAPTER_TYPE
+    previous_adapter = Lutaml::Model::Config.xml_adapter if fixed
     begin
       example.run
     ensure
-      Lutaml::Model::Config.xml_adapter_type = previous if previous
+      if fixed
+        Lutaml::Model::Config.xml_adapter = previous_adapter
+      elsif previous
+        Lutaml::Model::Config.xml_adapter_type = previous
+      else
+        Lutaml::Model::Config.unset_xml_adapter_type
+      end
     end
   end
 
