@@ -146,9 +146,12 @@ Each row is the compiled form of one mapping rule:
 |===
 
 The in-memory precedent for this tuple is the shipped row shape
-`[rule, attr, kind, type, child_rows, child_register]`; the wire form
-replaces the Ruby object references (rule, attr, type, class) with
-portable identifiers.
+`[rule, attr, kind, type, child_rows, child_register, discriminator,
+absent_action]`. The seventh slot is the child's class-level
+discriminator rule (`polymorphic_map:`) for `model` rows, resolved per
+document; the eighth is the compiled absent-key action (<<absent>>).
+The wire form replaces the Ruby object references (rule, attr, type,
+class) with portable identifiers.
 
 The plan graph is a graph, not a tree. A recursive model graph — a tree
 whose nodes reference their own type, directly or through other model
@@ -187,14 +190,32 @@ shapes that are not ops-expressible — are **refusal gates**
   `type.cast(v)` is equivalent to `cast_value` — this equivalence is
   what made the plan gates the correct cast-precondition set.
 
+[[absent]]
 === Absent keys and defaults
 
 Present-key detection uses the absent-vs-nil distinction the compiled
 walk makes (`fetch` with a sentinel; present-nil values read as nil).
-Absent rows carry the rule forward for default application.
-Resolution (<<open>>): the absent set returns to Ruby for the
-interpretive default path first; engine-side default application
-lands as a coverage card carrying defaults in the plan.
+Each row carries a compiled **absent action**, decided at plan compile
+from the attribute definition (#1311):
+
+- `set`: assign the attribute's default through its writer — nil when
+  it has none — exactly as the walk's absent path does. Scalar rows and
+  model rows without a default take this action; the implicit
+  empty-collection default (`lazy_collection_default?`) does too,
+  because its value is provably the collection itself, so the writer
+  receives the same argument either way.
+- `skip`: do nothing. A child-map rule with no default owns this
+  action: the walk returns before assigning, leaving the constructor
+  seed in place.
+- `walk`: route the row through the interpretive absent path. Explicit
+  defaults on model-valued and child-map rules take it, because whether
+  a proc default materializes a document the rule must translate is not
+  a per-class constant. Runtime value-map overrides (`nil:`, `empty:`,
+  `omitted:`) also force it for every absent row of the node.
+
+The plan therefore carries the absent outcome for the proven shapes
+natively; the interpretive path remains the correctness reference for
+`walk` rows.
 
 === Emission (Ruby → engine)
 
@@ -226,9 +247,14 @@ construction, so hydration depth is bound by the heap and never by the
 VM stack (#1297). Children complete before the parent instance is
 constructed; siblings hydrate in row order and collection items in
 document order; each child is linked to its parent, and to its root
-when it has none, once the parent instance exists. A child shape the
-plan does not cover unwinds the whole build to the fallback, which owns
-that shape's semantics and errors.
+when it has none, once the parent instance exists. The frame's instance
+is allocated through the compiled walk seed (`init_walk_state`); a
+class with its own `initialize` runs that constructor body against the
+seed with the generic attribute walk stood down (the #1059 contract),
+so constructor-internal state and the generated defaults are identical
+to the fallback's. A child shape the plan does not cover unwinds the
+whole build to the fallback, which owns that shape's semantics and
+errors.
 
 Parse errors: the engine raises the strict-parse contract (the
 `strict:` kwarg lineage — malformed input is a format error, never a
@@ -300,14 +326,15 @@ the gates table as the ledger.
 [[open]]
 == Resolutions (decided, with rationale)
 
-1. *Defaults placement*: Ruby-side absent-row handling first
-   (defaults apply through the interpretive absent path exactly as
-   `kv_group_build` does today); engine-side default application
-   lands as a coverage card carrying defaults in the plan.
-   Rationale: the fallback is the correctness reference — shipping
-   hydration before default relocation keeps the engine the strict
-   subset; the measured win (the 61%) is in present-key casting,
-   which this sequencing captures in full.
+1. *Defaults placement*: the absent action ships compiled per row
+   (#1311) — `set` rows assign the default through the writer, `skip`
+   rows leave the constructor seed, `walk` rows keep the interpretive
+   absent path. Rationale: the fallback remains the correctness
+   reference for the shapes whose outcome is not a per-class constant,
+   while the common shapes no longer pay a full rule-pipeline walk per
+   absent key — on the 3MB expressir wire those walks were ~three
+   quarters of the lane's samples. Engine-side default application
+   consumes the same per-row action rather than re-deriving it.
 2. *Custom type bindings*: accepted. Custom `Type::Value` subclasses
    ride the `Materialization` `type_bindings` pattern at plan level;
    unbound subclasses refuse to the fallback. Rationale: refusing

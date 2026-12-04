@@ -45,6 +45,27 @@ module Lutaml
         def self.propagate(options)
           options.slice(*PROPAGATION_KEYS)
         end
+
+        # Memo key for the per-node propagated options (#1311). The
+        # propagable keys and the register are identical for every child
+        # value of one node, so deriving the child options hash per
+        # attribute built and discarded duplicate hashes — `Hash#merge`
+        # 7.5% plus `Hash#slice` 3.9% self on the KV walk profile. The
+        # key is deliberately not in PROPAGATION_KEYS, so a child never
+        # receives the parent's memo as context.
+        CHILD_OPTIONS_KEY = :__lutaml_child_options__
+
+        # The propagated child options for one node's cast-options hash.
+        # Reused across that node's attributes; recomputed when the
+        # register differs (an options hash can outlive one node).
+        def self.child_options(options, register)
+          cached = options[CHILD_OPTIONS_KEY]
+          return cached if cached && cached[:register] == register
+
+          propagated = propagate(options).merge(register: register)
+          options[CHILD_OPTIONS_KEY] = propagated unless options.frozen?
+          propagated
+        end
       end
     end
   end

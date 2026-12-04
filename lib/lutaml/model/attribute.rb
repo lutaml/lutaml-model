@@ -1261,17 +1261,22 @@ instance_object = nil)
             )
           end
 
-          propagated = Serialize::DeserializationContext.propagate(options)
+          # #1311 lever 3: the child options are a per-node constant,
+          # memoized on this node's cast-options hash instead of being
+          # rebuilt (slice + merge) per attribute with a child value.
+          child_options = Serialize::DeserializationContext.child_options(
+            options, register
+          )
           return klass.apply_mappings(
-            { content_attr => value }, format,
-            propagated.merge(register: register)
+            { content_attr => value }, format, child_options
           )
         end
 
         if can_serialize?(klass, value, format, options)
-          propagated = Serialize::DeserializationContext.propagate(options)
-          klass.apply_mappings(value, format,
-                               propagated.merge(register: register))
+          child_options = Serialize::DeserializationContext.child_options(
+            options, register
+          )
+          klass.apply_mappings(value, format, child_options)
         elsif needs_conversion?(klass, value)
           klass.public_send(:"from_#{format}", value)
         else
