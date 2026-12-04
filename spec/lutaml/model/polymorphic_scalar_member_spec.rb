@@ -110,4 +110,61 @@ RSpec.describe "polymorphic scalar members under a Serializable base" do
       end.to raise_error(ArgumentError, /polymorphic entry :frobnicate is not a type/)
     end
   end
+
+  # lutaml-model#1306: a String entry is the lazy type-name form, as for
+  # a String attribute type (fontist 3.0.45 lists its import sources by
+  # name). The list never resolves names, so they restrict nothing
+  # beyond the declared base — the behavior before 0.8.199, which must
+  # stay: a working declaration may not start failing at require time.
+  describe "String entries" do
+    let(:name_base_class) do
+      Class.new(Lutaml::Model::Serializable) do
+        attribute :x, :string
+
+        json { map :x, to: :x }
+      end
+    end
+
+    let(:named_list_class) do
+      base = name_base_class
+      Class.new(Lutaml::Model::Serializable) do
+        attribute :source, base, polymorphic: [
+          "MacosImportSource",
+          "GoogleImportSource",
+          "SilImportSource",
+        ]
+
+        json { map :source, to: :source }
+      end
+    end
+
+    before do
+      stub_const("PolyNameBase", name_base_class)
+      stub_const("PolyNamedList", named_list_class)
+    end
+
+    it "accepts a name at class definition" do
+      expect { PolyNamedList }.not_to raise_error
+    end
+
+    it "keeps a list of names inert: the declared base governs" do
+      model = PolyNamedList.new(source: PolyNameBase.new(x: "v"))
+      expect(model.validate).to eq([])
+      expect(model.to_json).to eq('{"source":{"x":"v"}}')
+      expect(PolyNamedList.from_json(model.to_json).source).to be_a(PolyNameBase)
+    end
+
+    it "keeps the class entries authoritative beside a name" do
+      member = model_member_class
+      other = Class.new(Lutaml::Model::Serializable) { attribute :y, :integer }
+      stub_const("PolyOtherMember", other)
+      mixed = Class.new(Lutaml::Model::Serializable) do
+        attribute :content, Lutaml::Model::Serializable, polymorphic: [member, "OtherMember"]
+      end
+
+      expect(mixed.new(content: member.new(x: "v")).validate).to eq([])
+      expect(mixed.new(content: other.new(y: 1)).validate.first)
+        .to be_a(Lutaml::Model::PolymorphicError)
+    end
+  end
 end
