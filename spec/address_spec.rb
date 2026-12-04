@@ -104,6 +104,10 @@ RSpec.describe Address do
   end
 
   it "serializes to XML with a collection of persons" do
+    # leptris drops xmlns="" on no-namespace children of a
+    # default-namespaced parent (leptris/leptris#2294).
+    skip "leptris/leptris#2294" if Lutaml::Xml.moxml_engine == :leptris
+
     # W3C minimal-subtree principle: nsp1 namespace is declared at the LCA
     # (Person element) rather than repeated on each child element.
     expected_xml = <<~XML

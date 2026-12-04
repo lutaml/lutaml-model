@@ -98,11 +98,10 @@ require_relative "support/test_adapter_config"
 # require_relative "../lib/lutaml/model/toml_adapter/toml_rb_adapter"
 
 Lutaml::Model::Config.configure do |config|
-  config.xml_adapter_type  = if ENV["XML_ADAPTER"]
-                               ENV["XML_ADAPTER"].to_sym
-                             else
-                               :nokogiri
-                             end
+  # No XML pin by default: the suite rides the production resolution —
+  # the moxml facade with the runtime default engine (leptris preferred,
+  # Nokogiri as fallback). XML_ADAPTER pins an engine for a run.
+  config.xml_adapter_type = ENV["XML_ADAPTER"].to_sym if ENV["XML_ADAPTER"]
   config.hash_adapter_type = :standard
   config.json_adapter_type = :standard
   config.yaml_adapter_type = :standard
