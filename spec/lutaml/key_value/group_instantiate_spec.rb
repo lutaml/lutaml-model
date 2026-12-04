@@ -223,20 +223,22 @@ RSpec.describe "KV group-then-bulk hydration" do
       expect(ranged.from_hash("tags" => %w[a b]).tags).to eq(%w[a b])
     end
 
-    it "rejects self-referential models (cycle)" do
+    it "compiles self-referential models as a plan referencing itself (#1297)" do
       node = Class.new(Lutaml::Model::Serializable) do
         attribute :name, :string
         json { map "name", to: :name }
       end
       node.attribute :child, node
-      node.json do 
+      node.json do
         map "name", to: :name
         map "child", to: :child
       end
       stub_const("KvGroup::Node", node)
 
-      expect(Lutaml::KeyValue::Transform.kv_group_plan(node, :json,
-                                                       :default)).to be(false)
+      plan = Lutaml::KeyValue::Transform.kv_group_plan(node, :json, :default)
+      expect(plan).to be_an(Array)
+      child_row = plan.find { |row| row[0].to == :child }
+      expect(child_row[4]).to equal(plan)
       parsed = node.from_hash("name" => "n", "child" => { "name" => "c" })
       expect(parsed.child.name).to eq("c")
     end
@@ -284,7 +286,7 @@ RSpec.describe "KV group-then-bulk hydration" do
       expect(verdicts.uniq.length).to eq(1)
     end
 
-    it "keeps the cycle verdict per-build across threads" do
+    it "builds self-referential plans per thread, each referencing itself" do
       node = Class.new(Lutaml::Model::Serializable) do
         attribute :name, :string
         json { map "name", to: :name }
@@ -303,7 +305,10 @@ RSpec.describe "KV group-then-bulk hydration" do
         end
       end.map(&:value)
 
-      expect(verdicts).to all(be(false))
+      expect(verdicts).to all(be_an(Array))
+      verdicts.each do |plan|
+        expect(plan.find { |row| row[0].to == :child }[4]).to equal(plan)
+      end
     end
   end
   

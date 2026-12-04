@@ -150,6 +150,16 @@ The in-memory precedent for this tuple is the shipped row shape
 replaces the Ruby object references (rule, attr, type, class) with
 portable identifiers.
 
+The plan graph is a graph, not a tree. A recursive model graph — a tree
+whose nodes reference their own type, directly or through other model
+types — compiles as a self-referential plan: the `model` row's nested
+plan reference may be the enclosing plan. The wire form therefore
+identifies each plan and references plans by identifier; it never
+expands a nested plan inline, which would be unbounded for a tree shape
+(#1297). A plan compile session commits its plans only when the
+outermost build succeeds, so a plan that references rows an incomplete
+outer build never finished is never published.
+
 === Row kinds (XML lane; extracted from the shipped kinds)
 
 The XML lane's compiled kinds are already enumerated in code
@@ -209,6 +219,16 @@ custom-initialize classes (the shipped custom-initialize fallback in
 unmapped merges exactly as `kv_group_build` does today. The
 Ruby-visible object graph, validation surface, and error classes are
 byte-for-byte the fallback's.
+
+Executor contract (the reference the crate's executor mirrors): the
+plan runs on an explicit frame stack, one frame per model under
+construction, so hydration depth is bound by the heap and never by the
+VM stack (#1297). Children complete before the parent instance is
+constructed; siblings hydrate in row order and collection items in
+document order; each child is linked to its parent, and to its root
+when it has none, once the parent instance exists. A child shape the
+plan does not cover unwinds the whole build to the fallback, which owns
+that shape's semantics and errors.
 
 Parse errors: the engine raises the strict-parse contract (the
 `strict:` kwarg lineage — malformed input is a format error, never a
