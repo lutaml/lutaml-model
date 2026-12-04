@@ -47,6 +47,25 @@ jobs:
       repos-json-file: .github/workflows/dependent-repos.json
       matrix_ruby: '[{"version":"4.0","rubygems":"latest","bundler":"default","experimental":false}]'
       matrix_os: ${{ github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '' }}
+      # metanorma/ci's tool-setup-action retired inkscape and ghostscript
+      # (2026-11-12) and ffmpeg (2026-11-26), so those setup-tools names
+      # are ignored and ukiryu's specs for them are skipped rather than
+      # run. Install them here, the way the retired actions did.
+      before-setup-ruby: |
+        case "$RUNNER_OS" in
+          Linux)
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends inkscape ghostscript ffmpeg
+            ;;
+          macOS)
+            export HOMEBREW_NO_AUTO_UPDATE=1
+            HOMEBREW_CASK_OPTS=--no-quarantine brew install --cask inkscape
+            brew install ghostscript ffmpeg
+            ;;
+          Windows)
+            choco install --no-progress -y inkscape ghostscript ffmpeg
+            ;;
+        esac
       after-setup-ruby: |
         if [ -f frontend/package.json ]; then cd frontend && npm install && npm run build; fi
     secrets:
@@ -67,9 +86,28 @@ jobs:
       # dependent log is attributable at a glance (#1225).
       command: set +e; echo "spec-files=$(find spec -name '*_spec.rb' 2>/dev/null | wc -l)"; echo "lutaml-model-under-test:"; bundle info lutaml-model 2>/dev/null | sed -n '1,4p'; bundle exec rspec; code=$?; echo "rspec-exit=$code"; exit $code
       repos-json-file: .github/workflows/dependent-repos-tools.json
-      setup-tools: 'inkscape,ghostscript,exiftool,ffmpeg,imagemagick,yq'
+      setup-tools: 'exiftool,imagemagick,yq'
       matrix_ruby: '[{"version":"4.0","rubygems":"latest","bundler":"default","experimental":false}]'
       matrix_os: ${{ github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '' }}
+      # metanorma/ci's tool-setup-action retired inkscape and ghostscript
+      # (2026-11-12) and ffmpeg (2026-11-26), so those setup-tools names
+      # are ignored and ukiryu's specs for them are skipped rather than
+      # run. Install them here, the way the retired actions did.
+      before-setup-ruby: |
+        case "$RUNNER_OS" in
+          Linux)
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends inkscape ghostscript ffmpeg
+            ;;
+          macOS)
+            export HOMEBREW_NO_AUTO_UPDATE=1
+            HOMEBREW_CASK_OPTS=--no-quarantine brew install --cask inkscape
+            brew install ghostscript ffmpeg
+            ;;
+          Windows)
+            choco install --no-progress -y inkscape ghostscript ffmpeg
+            ;;
+        esac
       after-setup-ruby: |
         if [ -f frontend/package.json ]; then cd frontend && npm install && npm run build; fi
     secrets:
@@ -86,9 +124,28 @@ jobs:
     with:
       command: set +e; echo "spec-files=$(find spec -name '*_spec.rb' 2>/dev/null | wc -l)"; echo "lutaml-model-under-test:"; bundle info lutaml-model 2>/dev/null | sed -n '1,4p'; bundle exec rspec > rspec-run.log 2>&1; code=$?; echo "informational rspec-exit=$code (non-blocking notice)"; tail -25 rspec-run.log; grep -B2 -A14 "Failure/Error" rspec-run.log | head -160; exit 0
       repos-json-file: .github/workflows/dependent-repos-tools-informational.json
-      setup-tools: 'inkscape,ghostscript,exiftool,ffmpeg,imagemagick,yq'
+      setup-tools: 'exiftool,imagemagick,yq'
       matrix_ruby: '[{"version":"4.0","rubygems":"latest","bundler":"default","experimental":false}]'
       matrix_os: ${{ github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '' }}
+      # metanorma/ci's tool-setup-action retired inkscape and ghostscript
+      # (2026-11-12) and ffmpeg (2026-11-26), so those setup-tools names
+      # are ignored and ukiryu's specs for them are skipped rather than
+      # run. Install them here, the way the retired actions did.
+      before-setup-ruby: |
+        case "$RUNNER_OS" in
+          Linux)
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends inkscape ghostscript ffmpeg
+            ;;
+          macOS)
+            export HOMEBREW_NO_AUTO_UPDATE=1
+            HOMEBREW_CASK_OPTS=--no-quarantine brew install --cask inkscape
+            brew install ghostscript ffmpeg
+            ;;
+          Windows)
+            choco install --no-progress -y inkscape ghostscript ffmpeg
+            ;;
+        esac
       after-setup-ruby: |
         if [ -f frontend/package.json ]; then cd frontend && npm install && npm run build; fi
     secrets:
