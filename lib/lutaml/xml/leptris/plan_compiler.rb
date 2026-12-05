@@ -59,6 +59,11 @@ module Lutaml
         # the only safe claimants of a contested (multi-row) name.
         PER_NODE_ROW_KINDS = %i[nested ordered_deferred
                                 child_deferred].freeze
+        # Row kinds that read the per-name source-node buckets; a plan
+        # keeping its node for another reason (a sequence's element_order
+        # record) builds no buckets without one of these.
+        BUCKET_ROW_KINDS = %i[nested ordered_deferred child_deferred
+                              custom_method polymorphic].freeze
 
         # Signature holder: the (attribute count, rule count) a plan was
         # compiled against, keyed like PLAN_CACHE.
@@ -280,13 +285,6 @@ module Lutaml
                 return opt_out!(:multi_content) if content_rows(rows) >= 1
 
                 mixed_content = true
-                unless attr.collection?
-                  # A singular content attribute takes the interpretive
-                  # reader's shape — the text runs when the element has
-                  # non-text children, the joined text otherwise — which
-                  # only the source node can tell.
-                  needs_nodes = true
-                end
                 compiled << [rule, attr,
                              attr.collection? ? :content : :content_deferred,
                              nil, delegate_ref]
@@ -491,6 +489,7 @@ module Lutaml
               ordered: mapping.ordered? || mapping.mixed_content?,
               sequence: sequence,
               needs_nodes: needs_nodes,
+              needs_buckets: compiled.any? { |row| BUCKET_ROW_KINDS.include?(row[2]) },
               contested_names: contested.empty? ? nil : contested,
               ns_attr_names: ns_attr_names.empty? ? nil : ns_attr_names,
               wildcard_tag: (wildcard_tag if defined?(wildcard_tag)) }
