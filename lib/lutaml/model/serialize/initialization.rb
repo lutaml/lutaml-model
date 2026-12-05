@@ -381,6 +381,8 @@ module Lutaml
           # Clear centralized mapping and transformation caches
           # (Single Source of Truth - no longer uses instance variables)
           TransformationRegistry.instance.clear
+          Lutaml::Xml::Leptris::PlanCompiler.invalidate!(self) if
+            defined?(Lutaml::Xml::Leptris::PlanCompiler)
 
           # Clear Transform cache (uses class identity as key)
           Transform.invalidate_for(self, register_id)

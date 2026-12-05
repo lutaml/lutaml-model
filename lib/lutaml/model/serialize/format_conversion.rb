@@ -116,15 +116,21 @@ module Lutaml
         def from(format, data, options = {})
           resolve_serialization_mapping_option(format, options)
 
-          if format == :xml && Lutaml::Model::Config.instance.xml_plan_fast_path
-            fast = xml_plan_fast_path(data, options)
-            return fast if fast
-          end
-
           # The rescue sits on the parse block, not the method, so cache
           # store failures propagate instead of becoming InvalidFormatError.
+          #
+          # The XML plan fast path runs INSIDE the cache block and leaves it
+          # with `next`: ahead of the block it skipped the lookup, and a
+          # method-level `return` skips the store write after the yield —
+          # on the production leptris lane the conversion cache was never
+          # consulted in either direction.
           with_conversion_cache(:from, format, data, options) do
             Instrumentation.instrument(:from, model: name, format: format) do
+              if format == :xml && Lutaml::Model::Config.instance.xml_plan_fast_path
+                fast = xml_plan_fast_path(data, options)
+                next fast if fast
+              end
+
               adapter = resolve_adapter(format, options.delete(:adapter))
 
               raise Lutaml::Model::FormatAdapterNotSpecifiedError.new(format) if adapter.nil?
@@ -164,7 +170,7 @@ module Lutaml
           return nil unless defined?(::Leptris::XML::Document)
           return nil if options.key?(:only) || options.key?(:except) ||
             options.key?(:mappings) || options.key?(:adapter) ||
-            options.key?(:_adapter_override) ||
+            options.key?(:_adapter_override) || options.key?(:encoding) ||
             options.key?(:indent) || options.key?(:xml_declaration) ||
             options.key?(:declaration) || options.key?(:doctype) ||
             # prefix requests ride the interpretive writer's use_prefix
@@ -188,7 +194,9 @@ module Lutaml
           # (the #847 xmlns drop is fixed in PlanSerializer); any
           # unspellable shape answers nil there and falls back
           # interpretively.
-          Lutaml::Xml::Leptris::PlanSerializer.call(instance, plan)
+          Lutaml::Xml::Leptris::PlanSerializer.call(
+            instance, plan, nil, pretty: options[:pretty] ? true : false
+          )
         end
 
         # Whole-document native materialization (Phase 5): compile the
@@ -213,6 +221,11 @@ module Lutaml
           return nil unless adapter&.engine_name == :leptris
 
           register = extract_register_id(nil)
+          # A type-only model's own error (validate_document) precedes
+          # parsing on the interpretive path; the strict parse below
+          # would answer a format error first.
+          return nil unless root?(register)
+
           plan = Lutaml::Xml::Leptris::PlanCompiler.compile(self, register)
           return nil unless plan
 
@@ -225,6 +238,7 @@ module Lutaml
           root = ::Leptris::XML.parse(data.to_s, **leptris_strict_kwargs).root
           return nil if root.nil?
           return nil unless root.name == plan[:tree][:name]
+          return nil if Lutaml::Xml::Leptris::PlanHydrator.xsi_nil_below_root?(root)
 
           Lutaml::Xml::Leptris::PlanHydrator.call(self, plan,
                                          plan[:descriptor].walk(root),
@@ -378,7 +392,7 @@ module Lutaml
               options[:_adapter_override] = true if adapter_override
               if format == :xml && Lutaml::Model::Config.instance.xml_plan_fast_path
                 fast = xml_plan_fast_serialize(instance, options)
-                return fast if fast
+                next fast if fast
               end
               value = public_send(:"as_#{format}", instance, options)
               adapter = resolve_adapter(format, adapter_override)

@@ -173,6 +173,10 @@ module Lutaml
           collection_element_count(value, rule)
         end
 
+        # Public: the plan lanes' coverage pre-check measures a parsed
+        # order against the same count before deciding to reconcile.
+        public :expected_element_count
+
         def collection_element_count(value, rule)
           # Mirror the applier's own dispatch. A value it will not iterate
           # — nil, or a String — never reaches process_collection_item; it

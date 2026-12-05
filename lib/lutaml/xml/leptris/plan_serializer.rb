@@ -28,6 +28,34 @@ module Lutaml
                                 content_deferred].freeze
         PLAN_SERIALIZABLE_KINDS = SERIALIZABLE_KINDS
         CONTENT_KINDS = %i[content content_deferred].freeze
+        # Rows whose nil/empty value may still render one element, per
+        # the rule's value_map :to (render_nil / render_empty).
+        PLACEHOLDER_KINDS = %i[scalar collection_native collection_cb
+                               nested ordered_deferred].freeze
+        XML_NAMESPACE_URI = "http://www.w3.org/XML/1998/namespace"
+
+        # Default-namespace scope of one element's children — the
+        # interpretive planner's blank-namespace rule (W3C XML
+        # Namespaces 1.0 §6.2): in a document whose root declares a
+        # default namespace, a child in no namespace (:blank row) opts out
+        # with xmlns="" — on the first such child of each parent under
+        # pretty output (the interpretive writer's sibling rule), on
+        # every one otherwise. The rule keys on the root's declaration,
+        # not on the in-scope state: the interpretive writer opts a blank
+        # child out again inside an already opted-out subtree. What the
+        # opt-out does change is scope: a child spelled in
+        # default-namespace form inside it re-declares its namespace.
+        class BlankScope
+          attr_reader :root_default, :blank, :pretty
+          attr_accessor :done
+
+          def initialize(root_default, blank, pretty)
+            @root_default = root_default
+            @blank = blank
+            @pretty = pretty
+            @done = false
+          end
+        end
 
         # Reconciler host: the interpretive support modules are written
         # against the Transformation's combined surface (the reconciler
@@ -41,10 +69,17 @@ module Lutaml
           include(TransformationSupport::SkipLogic)
         end
         RECONCILER = ReconcilerHost.new.freeze
+        # [attribute name, serialized name] -> CompiledRule per frozen rule
+        # array (the coverage pre-check's row -> rule lookup).
+        COMPILED_RULE_INDEX = {}.compare_by_identity
+        # Type -> whether it hooks the XML format through its own methods.
+        CUSTOM_XML_TYPE = {}.compare_by_identity
 
         class << self
-          # plan: the compiler's entry for instance's class
-          def call(instance, plan, register = nil)
+          # plan: the compiler's entry for instance's class. pretty:
+          # the to_xml option — it selects the first-child-only form of
+          # the blank-namespace rule, as the interpretive writer's does.
+          def call(instance, plan, register = nil, pretty: false)
             # The child model's declared lutaml_default_register takes
             # precedence over the ambient register — the resolve_for_child
             # contract (#876); without it, child plans and attribute
@@ -62,10 +97,10 @@ module Lutaml
             # (namespaced spellings are instance-dependent; ordered,
             # wildcard, raw, and callback shapes are not
             # ops-expressible).
-            # element_order is the order contract: a model carrying it —
-            # parse-captured or programmatically tracked (#977) — must
-            # serialize through the ordered walk, not the flat
-            # schema-order native ops layout.
+            # element_order is the order contract: a model carrying a
+            # tracked one (#977) serializes through the ordered walk
+            # below, not the flat schema-order native ops layout — the
+            # native gate refuses those instances.
             return NativeEmission.emit(instance, plan, register) if
               NativeEmission.compatible?(plan, instance, register)
 
@@ -90,10 +125,14 @@ module Lutaml
               root.set_attribute("xsi:schemaLocation",
                                  instance.raw_schema_location)
             end
-            built = if plan[:ordered] || !instance.element_order.nil?
-                      build_ordered(root, instance, plan, doc, register, ns_ctx)
+            built = if ordered_walk?(plan, instance)
+                      build_ordered(root, instance, plan, doc, register, ns_ctx,
+                                    scope: BlankScope.new(ns_ctx.default_namespace,
+                                                          false, pretty))
                     else
-                      build(root, instance, plan, doc, register, ns_ctx)
+                      build(root, instance, plan, doc, register, ns_ctx,
+                            scope: BlankScope.new(ns_ctx.default_namespace,
+                                                  false, pretty))
                     end
             return nil unless built
 
@@ -153,12 +192,28 @@ module Lutaml
                 @hoisted[uri] = prefix
                 @forms[uri] = { prefix: prefix, uri: uri }
               end
+              # The writer's own root decision (its rule engine's
+              # DefaultPreferenceRule over the built tree): an explicitly
+              # :unqualified elementFormDefault never selects the prefix
+              # format by itself — only prefixed attribute needs do (W3C).
+              # The planner's type-analysis path prefers the prefix format
+              # here so children can omit xmlns; the writer does not.
+              model_uri = plan[:tree][:ns] && plan[:tree][:ns][:exact]
+              ns_class = mapping.namespace_class
+              if ns_class&.element_form_default_set? &&
+                  ns_class.element_form_default == :unqualified &&
+                  ns_class.attribute_form_default != :qualified &&
+                  @hoisted.key?(model_uri) && @hoisted[model_uri] &&
+                  needs.type_attribute_namespaces
+                      .none? { |ns| ns.uri == model_uri }
+                @hoisted[model_uri] = nil
+                @forms[model_uri] = { prefix: nil, uri: model_uri }
+              end
               # Format preservation (the interpretive writer's
               # rule): an instance parsed from a PREFIXED source keeps
               # its prefixes — the model's own namespace hoists with
               # the instance's recorded prefix even when the fresh
               # planner preferred the default-ns format.
-              model_uri = plan[:tree][:ns] && plan[:tree][:ns][:exact]
               if ns_prefix && !ns_prefix.empty? && model_uri &&
                   @hoisted.key?(model_uri)
                 @hoisted[model_uri] = ns_prefix
@@ -203,11 +258,17 @@ module Lutaml
                   !ns_class.prefix_default.to_s.empty?
                 @model_prefix = ns_class.prefix_default.to_s
               end
+              @default_namespace = @hoisted.any? { |_uri, prefix| prefix.nil? }
             end
 
             def unspellable?
               @unspellable
             end
+
+            # Whether the root declares a default namespace — every
+            # element then has one in scope until a :blank child opts
+            # out with xmlns="".
+            attr_reader :default_namespace
 
             def collect(tree)
               check(tree[:ns])
@@ -266,10 +327,12 @@ module Lutaml
             def declare_on(root, _attr_form_prefix = nil)
               @hoisted.sort_by { |_uri, prefix| [prefix ? 0 : 1, prefix.to_s] }
                 .each do |uri, prefix|
-                  key = uri
-                  next if key.nil? || @declared[key]
+                  # The xml prefix is implicitly bound (Namespaces 1.0
+                  # §3) — the interpretive writer never declares it.
+                  next if uri.nil? || uri == XML_NAMESPACE_URI ||
+                    @declared[uri]
 
-                  @declared[key] = true
+                  @declared[uri] = true
                   root.add_namespace_definition(prefix, uri)
                 end
             end
@@ -291,14 +354,14 @@ module Lutaml
           end
 
           def build(element, instance, plan, doc, reg = nil, ns_ctx = nil,
-                    inherited_ns = nil)
+                    inherited_ns = nil, scope: nil)
             reg ||= register
             write_attributes(element, instance, plan, reg, ns_ctx)
             ns_index = ns_index_for(plan)
             nested_plans = nested_plans_for(plan)
             plan[:rows].each do |rule, attr, kind, spelling, delegate|
               value = value_of(instance, attr, delegate)
-              next unless rule.render?(value, instance)
+              next unless render_value?(rule, value, instance)
 
               case kind
               when :scalar
@@ -306,46 +369,77 @@ module Lutaml
                 # several occurrences serializes one element per item,
                 # as the interpretive writer does. A plain scalar skips
                 # the Array() wrap — the common case.
-                row_ns = ns_index[row_name(rule, spelling)] || inherited_ns
-                if value.is_a?(::Array)
-                  value.each do |item|
-                    add_leaf(element,
-                             ns_ctx ? ns_ctx.spell(row_name(rule, spelling), row_ns) : row_name(rule, spelling),
-                             attr.serialize(item, :xml, reg), doc,
-                             attrs: rule.when_attribute, cdata: rule.cdata)
-                  end
+                name = row_name(rule, spelling)
+                form = spelled_form(ns_index[name] || inherited_ns,
+                                    inherited_ns, plan)
+                blank = blank_row_form?(ns_index[name] || inherited_ns, plan)
+                spelled = spell(ns_ctx, name, form)
+                placeholder = placeholder_for(rule, value)
+                if placeholder
+                  qualify!(add_leaf(element, spelled, nil, doc,
+                                    attrs: rule.when_attribute,
+                                    xsi_nil: placeholder == :xsi_nil),
+                           form, blank, scope, ns_ctx)
+                elsif !value.is_a?(::Array)
+                  qualify!(add_leaf(element, spelled,
+                                    scalar_text(value, attr, reg), doc,
+                                    attrs: rule.when_attribute, cdata: rule.cdata),
+                           form, blank, scope, ns_ctx)
                 else
-                  add_leaf(element,
-                           ns_ctx ? ns_ctx.spell(row_name(rule, spelling), row_ns) : row_name(rule, spelling),
-                           attr.serialize(value, :xml, reg), doc,
-                           attrs: rule.when_attribute, cdata: rule.cdata)
+                  value.each do |item|
+                    qualify!(add_leaf(element, spelled,
+                                      scalar_text(item, attr, reg), doc,
+                                      attrs: rule.when_attribute, cdata: rule.cdata),
+                             form, blank, scope, ns_ctx)
+                  end
                 end
               when :collection_native, :collection_cb
-                row_ns = ns_index[rule.name.to_s] || inherited_ns
-                Array(value).each do |item|
-                  add_leaf(element,
-                           ns_ctx ? ns_ctx.spell(rule.name.to_s, row_ns) : rule.name.to_s,
-                           attr.serialize(item, :xml, reg), doc,
-                           attrs: rule.when_attribute, cdata: rule.cdata)
-                end
+                name = rule.name.to_s
+                form = spelled_form(ns_index[name] || inherited_ns,
+                                    inherited_ns, plan)
+                emit_collection(element, spell(ns_ctx, name, form), form,
+                                blank_row_form?(ns_index[name] || inherited_ns,
+                                                plan),
+                                rule, attr, value, doc, reg, scope, ns_ctx)
               when :nested, :ordered_deferred
-                Array(value).each do |item|
+                name = row_name(rule, spelling)
+                items = Array(value)
+                placeholder = placeholder_for(rule, value) if items.empty?
+                if placeholder
+                  form = spelled_form(ns_index[name] || inherited_ns,
+                                      inherited_ns, plan)
+                  qualify!(add_leaf(element, spell(ns_ctx, name, form),
+                                    nil, doc, xsi_nil: placeholder == :xsi_nil),
+                           form, blank_row_form?(ns_index[name] || inherited_ns,
+                                                plan),
+                           scope, ns_ctx)
+                end
+                items.each do |item|
+                  next unless item
+
                   # Keyed by [class, row name]: distinct rows (sz, szCs)
                   # can share one class with different root names.
-                  child_plan = nested_plans[[item.class, rule.name.to_s]] ||
-                    (nested_plans[[item.class, rule.name.to_s]] = PlanCompiler.compile(item.class, reg))
-                  child_ns = child_plan[:tree][:ns] || inherited_ns
+                  child_plan = nested_plans[[item.class, name]] ||
+                    (nested_plans[[item.class, name]] = PlanCompiler.compile(item.class, reg))
+                  row_ns = nested_child_ns(child_plan, ns_index[name],
+                                           inherited_ns)
+                  form = spelled_form(row_ns, inherited_ns, plan)
                   # The ROW's wire name wins over the child plan's
                   # root — distinct rows (sz, szCs) share one class.
-                  child = element.create_child(
-                    ns_ctx ? ns_ctx.spell(row_name(rule, spelling), child_ns) : row_name(rule, spelling),
+                  child = element.create_child(spell(ns_ctx, name, form))
+                  child_scope = subtree_scope(
+                    scope,
+                    qualify!(child, form, blank_row_form?(row_ns, plan),
+                             scope, ns_ctx),
                   )
                   ns_ctx&.collect(child_plan[:tree])
-                  if child_plan[:ordered] || !item.element_order.nil?
+                  if ordered_walk?(child_plan, item)
                     build_ordered(child, item, child_plan,
-                                  doc, reg, ns_ctx, child_ns) || return
+                                  doc, reg, ns_ctx, form,
+                                  scope: child_scope) || return
                   else
-                    build(child, item, child_plan, doc, reg, ns_ctx, child_ns) || return
+                    build(child, item, child_plan, doc, reg, ns_ctx, form,
+                          scope: child_scope) || return
                   end
                 end
               when :raw
@@ -358,8 +452,14 @@ module Lutaml
                 # deferred rows ride the fast lane untouched.
                 return nil unless Array(value).empty?
               when :content, :content_deferred
-                Array(value).each do |run|
-                  append_text(element, run.to_s, doc, cdata: rule.cdata)
+                if value.is_a?(::Array)
+                  # The interpretive apply_mixed_content: the runs
+                  # interleave with the element children emitted so far
+                  # — the first before the first element, each next one
+                  # after an element, a trailing run appended.
+                  interleave_runs(element, value, doc, cdata: rule.cdata)
+                else
+                  append_text(element, value.to_s, doc, cdata: rule.cdata)
                 end
               end
             end
@@ -438,10 +538,10 @@ module Lutaml
           # without element_order (built by Ruby, not parsed) falls
           # back to declaration order — the interpretive behavior.
           def build_ordered(element, instance, plan, doc, reg = nil,
-                            ns_ctx = nil, inherited_ns = nil)
+                            ns_ctx = nil, inherited_ns = nil, scope: nil)
             if instance.element_order.nil?
               return build(element, instance, plan, doc, reg, ns_ctx,
-                           inherited_ns)
+                           inherited_ns, scope: scope)
             end
 
             reg ||= register
@@ -466,11 +566,14 @@ module Lutaml
             # appended emission (silent drops are data loss). The
             # reconciler speaks CompiledRule — the interpretive
             # transformation's memoized set; the plan's MappingRule
-            # rows cannot drive it. Pristine parsed instances skip the
-            # scan entirely: the parse-built order covers every set
-            # value, and the writer-set flag is the only flow that can
-            # produce deficits.
-            rules = if instance.mutated_after_parse?
+            # rows cannot drive it. A pristine instance skips the scan
+            # only when its order covers every value: the mutation
+            # flag cannot see in-place collection growth (`items <<
+            # x` never reaches a setter), so coverage is measured
+            # against the values first.
+            rules = if instance.mutated_after_parse? ||
+                order_uncovered?(instance, plan, rows_by_name,
+                                 name_keys, instance.element_order, reg)
                       compiled_rules_for(instance.class, reg)
                     end
             if rules
@@ -484,13 +587,20 @@ module Lutaml
             content_attr = content_entry && content_entry[1]
             content_value = content_attr &&
               value_of(instance, content_attr, content_entry[4])
-            text_node_count = order.count { |o| o.type == "Text" }
+            text_node_count = order.count do |o|
+              order_entry?(o) && o.type == "Text"
+            end
             use_content_index = content_value.is_a?(Array) &&
               content_value.length == text_node_count
             content_cdata = content_entry && content_entry[0].cdata
             text_node_index = 0
 
             order.each do |object|
+              # element_order is a public accessor: entries that are not
+              # order entries (no #type) exist in the wild and are
+              # skipped like the interpretive applier skips them.
+              next unless order_entry?(object)
+
               case object.type
               when "Text"
                 text = if content_attr && !content_value.nil?
@@ -513,82 +623,216 @@ module Lutaml
               when "Comment"
                 element.add_child(doc.create_comment(object.text_content))
               when "Element"
-                # A uniquely-named row absorbs the entry at any
-                # qualification (the interpretive matcher's lenient
-                # binding — order entries written by consumers carry no
-                # namespace). Contested names dispatch strictly by
-                # (URI, local), falling back to URI-less rows.
-                name = object.name
-                # Order entries may carry names with no mapped row (the
-                # parse records every child in document order); the
-                # layout cache kills its default proc to stay
-                # mutation-free, so a miss reads nil and drops below.
-                keys = name_keys[name]
-                if keys&.length == 1
-                  dispatch_key = keys.first
-                  entry = rows_by_name[dispatch_key]
-                else
-                  dispatch_key = [object.namespace_uri, name]
-                  entry = rows_by_name[dispatch_key]
-                  unless entry
-                    dispatch_key = [nil, name]
-                    entry = rows_by_name[dispatch_key]
-                  end
-                end
+                dispatch_key = dispatch_key_for(object, rows_by_name, name_keys)
+                entry = rows_by_name[dispatch_key]
                 next unless entry
 
-                _, attr, kind, _spelling, delegate, row_ns = entry
+                row_rule, attr, kind, _spelling, delegate, row_ns = entry
                 value = value_of(instance, attr, delegate)
+                blank = blank_row_form?(row_ns, plan)
+                row_ns = spelled_form(row_ns, inherited_ns, plan)
+                spelled = spell(ns_ctx, object.name, row_ns)
                 case kind
                 when :collection_native, :collection_cb
-                  index = element_indices[dispatch_key]
                   items = Array(value)
-                  next unless index < items.length
+                  index = element_indices[dispatch_key]
+                  if index < items.length
+                    element_indices[dispatch_key] += 1
+                    next if items[index].nil? && nil_omitted?(row_rule)
 
-                  element_indices[dispatch_key] += 1
-                  add_leaf(element,
-                           ns_ctx ? ns_ctx.spell(object.name, row_ns) : object.name,
-                           attr.serialize(items[index], :xml, reg), doc)
+                    qualify!(add_leaf(element, spelled,
+                                      scalar_text(items[index], attr, reg), doc,
+                                      attrs: row_rule.when_attribute, cdata: row_rule.cdata),
+                             row_ns, blank, scope, ns_ctx)
+                  elsif index.zero? && (placeholder = placeholder_for(row_rule, value))
+                    element_indices[dispatch_key] += 1
+                    qualify!(add_leaf(element, spelled, nil, doc,
+                                      attrs: row_rule.when_attribute,
+                                      xsi_nil: placeholder == :xsi_nil),
+                             row_ns, blank, scope, ns_ctx)
+                  end
                 when :nested, :ordered_deferred
                   item = if attr.collection?
                            index = element_indices[dispatch_key]
-                           element_indices[dispatch_key] += 1
-                           Array(value)[index]
+                           items = Array(value)
+                           if index < items.length
+                             element_indices[dispatch_key] += 1
+                             items[index]
+                           elsif index.zero? &&
+                               (placeholder = placeholder_for(row_rule, value))
+                             element_indices[dispatch_key] += 1
+                             qualify!(add_leaf(element, spelled, nil, doc,
+                                               xsi_nil: placeholder == :xsi_nil),
+                                      row_ns, blank, scope, ns_ctx)
+                             next
+                           end
                          else
+                           element_indices[dispatch_key] += 1 unless value.nil?
                            value
                          end
-                  next unless item
+                  if item.nil?
+                    # A singular nil renders its policy's leaf, or nothing.
+                    placeholder = placeholder_for(row_rule, value)
+                    next unless placeholder
+
+                    qualify!(add_leaf(element, spelled, nil, doc,
+                                      xsi_nil: placeholder == :xsi_nil),
+                             row_ns, blank, scope, ns_ctx)
+                    next
+                  end
 
                   child_plan = nested_plans_for(plan)[[item.class, object.name]] ||
                     (nested_plans_for(plan)[[item.class, object.name]] = PlanCompiler.compile(item.class, reg))
-                  child_ns = child_plan[:tree][:ns] || row_ns || inherited_ns
+                  child_ns = nested_child_ns(child_plan, row_ns, inherited_ns)
                   child = element.create_child(
-                    ns_ctx ? ns_ctx.spell(object.name, child_ns) : object.name,
+                    spell(ns_ctx, object.name, child_ns),
                   )
-                  if child_plan[:ordered] || !item.element_order.nil?
+                  child_scope = subtree_scope(
+                    scope,
+                    qualify!(child, child_ns, blank, scope, ns_ctx),
+                  )
+                  if ordered_walk?(child_plan, item)
                     return nil unless build_ordered(child, item, child_plan,
-                                                    doc, reg, ns_ctx, child_ns)
+                                                    doc, reg, ns_ctx, child_ns,
+                                                    scope: child_scope)
                   else
-                    build(child, item, child_plan, doc, reg, ns_ctx, child_ns) || return
+                    build(child, item, child_plan, doc, reg, ns_ctx, child_ns,
+                          scope: child_scope) || return
                   end
                 when :raw
-                  element.add_child(value.to_s) unless value.nil?
+                  # One captured fragment per order entry — the
+                  # interpretive walk's per-value raw injection. A
+                  # collection's fragments were injected whole at the
+                  # first entry (the rest arriving as a Ruby array
+                  # spelling).
+                  items = value.is_a?(::Array) ? value : [value]
+                  index = element_indices[dispatch_key]
+                  next unless index < items.length
+
+                  element_indices[dispatch_key] += 1
+                  raw = items[index]
+                  element.add_child(raw.to_s) unless raw.nil? || raw.to_s.empty?
                 when :child_deferred
                   # Valued cycle-point children: interpretive lane (see
                   # build).
                   return nil unless Array(value).empty?
                 when :scalar
-                  add_leaf(element,
-                           ns_ctx ? ns_ctx.spell(object.name, row_ns) : object.name,
-                           attr.serialize(value, :xml, reg), doc)
+                  placeholder = placeholder_for(row_rule, value)
+                  next if placeholder.nil? && value.nil?
+
+                  element_indices[dispatch_key] += 1
+                  if placeholder
+                    qualify!(add_leaf(element, spelled, nil, doc,
+                                      xsi_nil: placeholder == :xsi_nil),
+                             row_ns, blank, scope, ns_ctx)
+                  else
+                    qualify!(add_leaf(element, spelled,
+                                      scalar_text(value, attr, reg), doc,
+                                      cdata: row_rule.cdata),
+                             row_ns, blank, scope, ns_ctx)
+                  end
                 end
               end
             end
             return nil if !fallback_rules.empty? &&
               !emit_uncovered_values(element, instance, plan, fallback_rules,
-                                     doc, reg, ns_ctx, inherited_ns)
+                                     doc, reg, ns_ctx, inherited_ns,
+                                     scope: scope)
 
             true
+          end
+
+          # The (URI, local) dispatch key an order entry resolves to.
+          # A uniquely-named row absorbs the entry at any qualification
+          # (the interpretive matcher's lenient binding — order entries
+          # written by consumers carry no namespace). Contested names
+          # dispatch strictly by (URI, local), falling back to URI-less
+          # rows. Order entries may carry names with no mapped row (the
+          # parse records every child in document order); the layout
+          # cache kills its default proc to stay mutation-free, so a
+          # miss reads nil.
+          def dispatch_key_for(object, rows_by_name, name_keys)
+            keys = name_keys[object.name]
+            if keys&.length == 1
+              keys.first
+            else
+              key = [object.namespace_uri, object.name]
+              rows_by_name[key] ? key : [nil, object.name]
+            end
+          end
+
+          def order_entry?(object)
+            RECONCILER.order_entry?(object)
+          end
+
+          # Whether an instance serializes through the ordered walk: an
+          # ordered/mixed plan, or an instance carrying a programmatically
+          # tracked element_order (the order-tracker pattern, lutaml-model
+          # #977) whatever its mapping declares. A parse-built record on
+          # an unordered plan does not reroute — sequence validation reads
+          # it, and the interpretive writer emits mapping order there. The
+          # plan lane's parse-built record is PlanOrder.build's frozen
+          # array; a tracked one is mutable (entries are appended).
+          def ordered_walk?(plan, instance)
+            return true if plan[:ordered]
+            return false unless instance.is_a?(::Lutaml::Model::Serialize)
+
+            order = instance.element_order
+            !order.nil? && !order.empty? && !order.frozen?
+          end
+
+          # [attribute name, serialized name] -> CompiledRule for one
+          # transformation, identity-keyed by its frozen rule array.
+          def compiled_rule_index_for(klass, reg)
+            rules = compiled_rules_for(klass, reg)
+            return nil unless rules
+
+            COMPILED_RULE_INDEX[rules] ||= rules.each_with_object({}) do |r, h|
+              h[[r.attribute_name, r.serialized_name.to_s]] ||= r
+            end
+          end
+
+          # Whether the parse-built order leaves a row's value
+          # unemitted. Consumed entries are counted per dispatch key
+          # exactly as the walk dispatches them; a shortfall then goes
+          # to the reconciler's own expected count, which knows the
+          # default and derived exemptions (a parsed default is never
+          # a deficit).
+          def order_uncovered?(instance, _plan, rows_by_name, name_keys,
+                               order, reg)
+            consumed = ::Hash.new(0)
+            order.each do |object|
+              next unless order_entry?(object) && object.type == "Element"
+
+              key = dispatch_key_for(object, rows_by_name, name_keys)
+              consumed[key] += 1 if rows_by_name[key]
+            end
+            compiled = nil
+            rows_by_name.each do |key, (rule, attr, kind, _spelling, delegate, _ns)|
+              next if emission_count(rule, attr, kind,
+                                     value_of(instance, attr, delegate)) <= consumed[key]
+
+              compiled ||= compiled_rule_index_for(instance.class, reg)
+              compiled_rule = compiled &&
+                compiled[[attr.name, rule.name.to_s]]
+              next unless compiled_rule
+
+              return true if RECONCILER.expected_element_count(compiled_rule,
+                                                               instance) > consumed[key]
+            end
+            false
+          end
+
+          # How many entries the walk emits for a row's current value:
+          # one per item, or the single leaf a nil/empty value renders
+          # under its policy.
+          def emission_count(rule, attr, kind, value)
+            return 0 unless PLACEHOLDER_KINDS.include?(kind)
+            return 1 if placeholder_for(rule, value)
+            return 0 if value.nil?
+            return 1 unless attr.collection?
+
+            Array(value).length
           end
 
           # OrderReconciler fallback: element rules the reconciled order
@@ -596,23 +840,43 @@ module Lutaml
           # appended, the ordinary way (the interpretive
           # apply_remaining_rules contract for the plan row model).
           def emit_uncovered_values(element, instance, plan, fallback, doc,
-                                    reg, ns_ctx, inherited_ns)
+                                    reg, ns_ctx, inherited_ns, scope: nil)
             by_attr = {}
             plan[:rows].each { |row| by_attr[row[1].name] ||= row if row[1] }
-            fallback.each do |rule|
-              entry = by_attr[rule.attribute_name]
+            ns_index = ns_ctx && ns_index_for(plan)
+            fallback.each do |compiled_rule|
+              entry = by_attr[compiled_rule.attribute_name]
               next unless entry
 
-              _rule, attr, kind, _spelling, delegate, row_ns = entry
+              # The fallback speaks CompiledRule; the wire name, the
+              # render policy and the cdata flag ride the plan's own row.
+              row_rule, attr, kind, spelling, delegate, _type = entry
               value = value_of(instance, attr, delegate)
-              name = rule.name.to_s
+              next unless render_value?(row_rule, value, instance)
+
+              name = row_name(row_rule, spelling)
+              row_ns = (ns_index && ns_index[name]) || inherited_ns
+              blank = blank_row_form?(row_ns, plan)
+              ns_form = spelled_form(row_ns, inherited_ns, plan)
+              spelled = spell(ns_ctx, name, ns_form)
+              placeholder = placeholder_for(row_rule, value)
+              if placeholder
+                qualify!(add_leaf(element, spelled, nil, doc,
+                                  xsi_nil: placeholder == :xsi_nil),
+                         ns_form, blank, scope, ns_ctx)
+                next
+              end
+
               Array(value).each do |item|
+                next if item.nil? && nil_omitted?(row_rule)
+
                 case kind
                 when :collection_native, :collection_cb, :scalar
-                  add_leaf(element,
-                           ns_ctx ? ns_ctx.spell(name, row_ns) : name,
-                           attr.serialize(item, :xml, reg), doc,
-                           cdata: rule.cdata)
+                  qualify!(add_leaf(element, spelled,
+                                    scalar_text(item, attr, reg), doc,
+                                    attrs: row_rule.when_attribute,
+                                    cdata: row_rule.cdata),
+                           ns_form, blank, scope, ns_ctx)
                 when :nested, :ordered_deferred
                   next if item.nil?
 
@@ -620,16 +884,20 @@ module Lutaml
                     nested_plans_for(plan)[[item.class, name]] ||
                     (nested_plans_for(plan)[[item.class, name]] =
                        PlanCompiler.compile(item.class, reg))
-                  child_ns = child_plan[:tree][:ns] || row_ns || inherited_ns
+                  child_ns = nested_child_ns(child_plan, ns_form, inherited_ns)
                   child = element.create_child(
-                    ns_ctx ? ns_ctx.spell(name, child_ns) : name,
+                    spell(ns_ctx, name, child_ns),
                   )
-                  if child_plan[:ordered] || !item.element_order.nil?
+                  child_scope = subtree_scope(
+                    scope, qualify!(child, child_ns, blank, scope, ns_ctx)
+                  )
+                  if ordered_walk?(child_plan, item)
                     return nil unless build_ordered(child, item, child_plan,
-                                                    doc, reg, ns_ctx, child_ns)
+                                                    doc, reg, ns_ctx, child_ns,
+                                                    scope: child_scope)
                   else
                     built = build(child, item, child_plan, doc, reg, ns_ctx,
-                                  child_ns)
+                                  child_ns, scope: child_scope)
                     return nil unless built
                   end
                 end
@@ -701,19 +969,175 @@ module Lutaml
 
             spelled = prefix ? "#{prefix}:#{name}" : name
             element.set_attribute(spelled,
-                                  attr.serialize(value, :xml, reg || register).to_s)
+                                  scalar_text(value, attr, reg || register).to_s)
           end
 
           # Partition rows (#88) re-emit their discriminator: the wire
           # element carries the when_attribute pairs so the round trip
           # re-routes to the same attribute on reparse.
-          def add_leaf(element, name, value, doc, attrs: nil, cdata: false)
+          # A nested child's namespace form. A row spelled :unqualified wins
+          # over the child plan's own namespace: under a parent whose
+          # elementFormDefault is not :qualified, locally declared elements
+          # stay bare even when the child model declares the namespace
+          # (the interpretive writer's determine_element_namespace scope).
+          def nested_child_ns(child_plan, row_ns, inherited_ns)
+            return row_ns if %i[unqualified blank].include?(row_ns)
+
+            child_plan[:tree][:ns] || row_ns || inherited_ns
+          end
+
+          # Whether a row's element is in NO namespace: :blank (see
+          # blank_row?), :none (an explicit `namespace: nil` rule), or
+          # the :unqualified row of a namespace-less model.
+          def blank_row_form?(form, plan)
+            case form
+            when :blank, :none
+              true
+            when :unqualified
+              plan[:tree][:ns].nil?
+            else
+              false
+            end
+          end
+
+          # The ns form a row is spelled through: a :blank row follows
+          # the enclosing namespace's form — the root's prefix format
+          # under a prefix-preserved instance, the default-namespace
+          # format (with the xmlns="" opt-out) otherwise.
+          def spelled_form(form, inherited_ns, plan)
+            form == :blank ? (inherited_ns || plan[:tree][:ns]) : form
+          end
+
+          # Applies the blank-namespace rule (BlankScope) to a freshly
+          # created child spelled through `form`: returns the scope its
+          # own children are built under when the opt-out changed it,
+          # nil otherwise (callers building a subtree start it on a
+          # fresh first-child slot).
+          def qualify!(child, form, blank, scope, ns_ctx)
+            return unless scope
+
+            if blank
+              # Bare, or spelled through a default-namespace form: the
+              # child opts out, on the first such child of each parent
+              # under pretty output.
+              default_spelled = !form.is_a?(::Hash) || (ns_ctx &&
+                ns_ctx.prefix_for(form[:exact]).nil?)
+              if default_spelled && scope.root_default &&
+                  !(scope.pretty && scope.done)
+                child.set_attribute("xmlns", "")
+                scope.done = true
+                BlankScope.new(scope.root_default, true, scope.pretty)
+              end
+            elsif scope.blank && form.is_a?(::Hash) && ns_ctx &&
+                ns_ctx.prefix_for(form[:exact]).nil?
+              # A default-namespace child inside an opted-out subtree
+              # re-declares its namespace here: the root's declaration
+              # no longer reaches it.
+              child.set_attribute("xmlns", form[:exact].to_s)
+              BlankScope.new(scope.root_default, false, scope.pretty)
+            end
+          end
+
+          # The scope a nested child's subtree is built under.
+          def subtree_scope(scope, changed)
+            changed || BlankScope.new(scope.root_default, scope.blank,
+                                      scope.pretty)
+          end
+
+          def add_leaf(element, name, value, doc, attrs: nil, cdata: false,
+                       xsi_nil: false)
             child = element.create_child(name)
             attrs&.each { |k, v| child[k.to_s] = v.to_s }
-            unless value.nil?
+            child.set_attribute("xsi:nil", "true") if xsi_nil
+            # An uninitialized value rendered under its value_map is an
+            # empty element (the interpretive serialize_value yields no
+            # text for it).
+            if !value.nil? && !::Lutaml::Model::Utils.uninitialized?(value)
               append_text(child, value.to_s, doc, cdata: cdata)
             end
             child
+          end
+
+          # A collection row's emission (the interpretive
+          # apply_collection_element contract): one leaf per item — a
+          # nil item goes unrendered when the value_map omits nil — and
+          # for a nil or empty value the single leaf its policy renders,
+          # or nothing.
+          def emit_collection(element, spelled, ns_form, blank, rule, attr,
+                              value, doc, reg, scope, ns_ctx)
+            items = Array(value)
+            if items.empty? && (placeholder = placeholder_for(rule, value))
+              return qualify!(add_leaf(element, spelled, nil, doc,
+                                       attrs: rule.when_attribute,
+                                       xsi_nil: placeholder == :xsi_nil),
+                              ns_form, blank, scope, ns_ctx)
+            end
+
+            items.each do |item|
+              next if item.nil? && nil_omitted?(rule)
+
+              qualify!(add_leaf(element, spelled,
+                                scalar_text(item, attr, reg), doc,
+                                attrs: rule.when_attribute, cdata: rule.cdata),
+                       ns_form, blank, scope, ns_ctx)
+            end
+          end
+
+          # What a nil or empty element value still renders, per the
+          # rule's value_map :to (render_nil / render_empty — the
+          # interpretive apply_nil_collection, apply_empty_collection
+          # and apply_nil_marker contract): :xsi_nil (one leaf carrying
+          # xsi:nil="true"), :blank (one bare leaf), or nil (nothing).
+          def placeholder_for(rule, value)
+            to_map = rule.value_map(:to)
+            mode = if ::Lutaml::Model::Utils.uninitialized?(value)
+                     # An uninitialized value its value_map renders: the
+                     # interpretive apply_nil_marker_for_uninitialized
+                     # marks xsi:nil under :nil, else emits a bare leaf.
+                     to_map[:omitted] == :nil ? :nil : :blank
+                   elsif value.nil?
+                     to_map[:nil]
+                   elsif ::Lutaml::Model::Utils.empty?(value)
+                     to_map[:empty]
+                   else
+                     return nil
+                   end
+            return :xsi_nil if mode == :nil
+            return :blank if mode == :blank
+            return :blank if value.nil? && mode == :empty
+
+            nil
+          end
+
+          # Shared with NativeEmission's gate: the order-entry predicate,
+          # the render-policy placeholder and the coverage pre-check
+          # decide what the ops lane cannot serve.
+          public :order_entry?, :ordered_walk?, :placeholder_for, :order_uncovered?
+
+          # Whether a row's value reaches the output at all — the
+          # interpretive should_skip_value? contract (RenderPolicy): an
+          # uninitialized, nil, or empty value is decided by its value_map
+          # keys alone; every other value by the default guard.
+          def render_value?(rule, value, instance)
+            to_map = rule.value_map(:to)
+            if ::Lutaml::Model::Utils.uninitialized?(value)
+              return !(to_map[:omitted].nil? || to_map[:omitted] == :omitted)
+            elsif value.nil?
+              return to_map[:nil] != :omitted
+            elsif ::Lutaml::Model::Utils.empty?(value)
+              return to_map[:empty] != :omitted
+            end
+
+            rule.render?(value, instance)
+          end
+          public :render_value?
+
+          def nil_omitted?(rule)
+            rule.value_map(:to)[:nil] == :omitted
+          end
+
+          def spell(ns_ctx, name, ns_form)
+            ns_ctx ? ns_ctx.spell(name, ns_form) : name
           end
 
           # Text attach: the address face (leptris#408 adoption)
@@ -721,7 +1145,7 @@ module Lutaml
           # FFI::Pointer wrapper per fresh node, the last per-row
           # Ruby-side allocation on the DOM build.
           def append_text(parent, text, doc, cdata: false)
-            node = cdata ? doc.create_cdata(text) : doc.create_text_node(text)
+            node = text_node(doc, text, cdata)
             status = ::Leptris::XML::FFI.leptris_element_add_child_addr(
               parent.c_address, node.c_address
             )
@@ -731,6 +1155,62 @@ module Lutaml
             end
 
             node
+          end
+
+          def text_node(doc, text, cdata)
+            cdata ? doc.create_cdata(text) : doc.create_text_node(text)
+          end
+
+          # The interpretive apply_mixed_content over the children emitted
+          # so far: the runs interleave with them — the first before the
+          # first child, each next one after a child, a trailing run
+          # appended (the #1164 tail).
+          def interleave_runs(element, runs, doc, cdata: false)
+            existing = element.children
+            nodes = runs.map do |run|
+              run.nil? || run.to_s.empty? ? nil : text_node(doc, run.to_s, cdata)
+            end
+            interleaved = [nodes[0]]
+            existing.each_with_index do |child, index|
+              interleaved << child << nodes[index + 1]
+            end
+            interleaved.concat(nodes[(existing.size + 1)..] || [])
+            element.children = interleaved.compact
+          end
+
+          # Whether a Value type hooks the XML format through its own
+          # methods (instance to_xml, class from_xml) instead of a
+          # registered format serializer. The interpretive writer calls
+          # those hooks (serialize_custom_value, from_format); the plan
+          # lanes must too — or decline the shape.
+          def custom_xml_type?(type)
+            return false unless type.is_a?(Class) &&
+              type < ::Lutaml::Model::Type::Value
+
+            CUSTOM_XML_TYPE[type] ||=
+              !type.instance_method(:to_xml).owner.equal?(
+                ::Lutaml::Model::Type::Value,
+              ) ||
+              !type.method(:from_xml).owner.equal?(
+                ::Lutaml::Model::Type::Value.singleton_class,
+              )
+          end
+          public :custom_xml_type?
+
+          # The interpretive writer's XML spelling of a scalar (its
+          # serialize_value -> serialize_custom_value): a type hooking
+          # to_xml is spelled through the wrapped instance; every other
+          # type takes the attribute serializer's own path (its String
+          # fast path included).
+          def scalar_text(value, attr, reg)
+            type = attr.type(reg)
+            if custom_xml_type?(type)
+              return value.to_xml if value.is_a?(type)
+
+              return type.new(value).to_xml
+            end
+
+            attr.serialize(value, :xml, reg)
           end
 
           def value_of(instance, attr, delegate)

@@ -37,6 +37,9 @@ module Lutaml
         DEFERRED_ROW_KINDS = %i[raw ordered_deferred].freeze
         PLANNED_ROW_KINDS = %i[nested ordered_deferred].freeze
         NESTED_ROW_KINDS = %i[nested ordered_deferred].freeze
+        # Element rows whose text the DOM lane spells through a type's
+        # own to_xml hook.
+        TEXT_ROW_KINDS = %i[scalar collection_native collection_cb].freeze
         NS_EMITTABLE_ROW_KINDS = %i[scalar collection nested
                                     collection_native
                                     ordered_deferred].freeze
@@ -57,9 +60,23 @@ module Lutaml
           # A nil instance runs the static checks only.
           def compatible?(plan, instance = nil, register = nil)
             return false if plan.nil?
+            # A tracked element_order on an unordered plan (#977) is the
+            # DOM lane's ordered walk; the flat ops layout emits mapping
+            # order.
+            return false if instance && !plan[:ordered] &&
+              PlanSerializer.ordered_walk?(plan, instance)
             return false if namespaced_tree?(plan[:tree]) &&
               !engine_ns_prefix_safe?
             return false unless ordered_ns_emittable?(plan, instance)
+            # A prefixed-parsed root pins the root's prefix form (format
+            # preservation, priority 1), and the ops spelling inherits
+            # that prefix down the tree — including over rows the
+            # elementFormDefault contract spells :unqualified. The DOM
+            # lane spells those bare; the ops lane cannot, so a prefixed
+            # source carrying an unqualified element row stays off it.
+            return false if instance.is_a?(::Lutaml::Model::Serialize) &&
+              prefixed_source?(instance) &&
+              unqualified_element_row?(plan[:tree])
             return false if plan[:ordered] && instance.is_a?(::Lutaml::Model::Serialize) &&
               instance.element_order.nil?
             # An UNORDERED instance (no parse-captured element_order)
@@ -78,6 +95,20 @@ module Lutaml
               instance.element_order.nil?
 
             subtree_gate_ok?(plan, instance, register)
+          end
+
+          # Whether any named element row in the emission graph is spelled
+          # :unqualified — a child row, or one inside a nested plan.
+          def unqualified_element_row?(tree)
+            return false unless tree.is_a?(::Hash)
+
+            (tree[:children] || []).any? do |r|
+              next false unless NS_EMITTABLE_ROW_KINDS.include?(r[:kind])
+              next true if r[:ns] == :unqualified
+
+              r[:plan] && PLANNED_ROW_KINDS.include?(r[:kind]) &&
+                unqualified_element_row?(r[:plan])
+            end
           end
 
           # Whether the tree's EXACT-ns rows (tree, attribute rows,
@@ -230,15 +261,57 @@ module Lutaml
               return false if instance.element_order.nil?
               return false if instance.mutated_after_parse?
               return false unless instance.element_order.all? do |o|
-                (o.type == "Element") ||
-                  (o.type == "Text" && o.node_type != :cdata)
+                PlanSerializer.order_entry?(o) &&
+                  ((o.type == "Element") ||
+                    (o.type == "Text" && o.node_type != :cdata))
               end
+
+              # A pristine order can still leave a value unemitted —
+              # in-place collection growth never trips the mutation
+              # flag. Reconciliation is the DOM lane's; the gate pays
+              # the coverage pre-check the DOM walk would run.
+              ns_index = PlanSerializer.ns_index_for(plan)
+              rows_by_name, name_keys =
+                PlanSerializer.ordered_layout_for(plan, nil, ns_index, register)
+              return false if PlanSerializer.order_uncovered?(
+                instance, plan, rows_by_name, name_keys,
+                instance.element_order, register
+              )
+            end
+
+            # Attribute values spelling through a type's own to_xml hook
+            # are written by the DOM lane's text path.
+            plan[:attr_rows].each do |(_rule, attr, _name)|
+              return false if PlanSerializer.custom_xml_type?(attr.type(register))
             end
 
             return true unless instance.is_a?(::Lutaml::Model::Serialize)
 
             plan[:rows].each do |(rule, attr, kind, _sp, delegate, _type)|
+              # Content runs of an unordered plan interleave with the
+              # element children (the interpretive apply_mixed_content);
+              # the flat ops layout emits mapping order.
+              if !plan[:ordered] && attr &&
+                  PlanSerializer::CONTENT_KINDS.include?(kind) &&
+                  value_of(instance, attr, delegate).is_a?(::Array)
+                return false
+              end
               next unless rule.name
+
+              # A type hooking the XML format through its own to_xml is
+              # spelled by the DOM lane's own text path.
+              if TEXT_ROW_KINDS.include?(kind) &&
+                  PlanSerializer.custom_xml_type?(attr.type(register))
+                return false
+              end
+
+              # A nil/empty value rendering a policy leaf (xsi:nil,
+              # blank) has no ops spelling: the DOM lane mints it.
+              if PlanSerializer::PLACEHOLDER_KINDS.include?(kind)
+                value = value_of(instance, attr, delegate)
+                return false if PlanSerializer.render_value?(rule, value, instance) &&
+                  PlanSerializer.placeholder_for(rule, value)
+              end
 
               if kind == :child_deferred
                 # A VALUED cycle-point row keeps the DOM lane: the
@@ -254,9 +327,17 @@ module Lutaml
               end
               next unless NESTED_ROW_KINDS.include?(kind)
 
+              declared_type = _type || attr.type(register)
               value = value_of(instance, attr, delegate)
               Array(value).each do |item|
                 next unless item
+
+                # A value of another class than the row's declared type
+                # serializes through its own mapping (the interpretive
+                # dispatch on value.class); the emission graph is built
+                # from the declared type's plan — the DOM lane compiles
+                # the item's own.
+                return false unless item.instance_of?(declared_type)
 
                 # leptris#1966: the emit compiles the ITEM CLASS's
                 # plan (nested_plans[[item.class, name]]) — the gate
@@ -332,6 +413,13 @@ module Lutaml
           # ops spelling matches it, inherited down the tree.
           def ns_emittable?(ns_form, prefixed_source = nil)
             return true if ns_form.nil? || ns_form == :unqualified
+            # A :blank row (a local element of a form-not-set parent —
+            # in no namespace) follows the enclosing namespace's format:
+            # under a prefix-preserved root the ops spelling inherits
+            # the prefix, like the DOM lane; under the default-namespace
+            # one it must opt out with xmlns="" — the DOM lane's.
+            return prefixed_source ? true : false if ns_form == :blank
+
             return false unless ns_form.is_a?(Hash) && ns_form[:prefix] &&
               !ns_form[:prefix].empty?
 
@@ -481,7 +569,10 @@ module Lutaml
                 next
               end
               name = rule.name ? rule.name.to_s : ""
-              ns = ns_index.key?(name) ? { ns: ns_index[name] } : {}
+              # :blank has no row form: the ops spelling inherits the
+              # plan's, exactly as a form-less row did.
+              form = ns_index[name]
+              ns = form.nil? || form == :blank ? {} : { ns: form }
               case kind
               when :scalar
                 out << { name: name, kind: :scalar, **ns }
@@ -560,6 +651,10 @@ module Lutaml
                 text_node_index += 1
                 next if text.nil?
                 next if content_attr.nil? && text.strip.empty?
+                # Text with no content row to ride (mixed content whose
+                # text is unmapped) has no ops spelling: the DOM lane
+                # emits it as a bare text node.
+                return nil unless content_entry
 
                 op_slot(buf, len)
                 buf[len][:kind] = :scalar
@@ -623,7 +718,7 @@ module Lutaml
                   buf[len][:plan_index] = my_index
                   buf[len][:row_index] = row_index
                   len += 1
-                  len = if child_plan[:ordered] || !item.element_order.nil?
+                  len = if PlanSerializer.ordered_walk?(child_plan, item)
                           emit_ordered(buf, len, item, child_plan, register,
                                        child_index, graph)
                         else
@@ -765,11 +860,12 @@ module Lutaml
                   len += 1
                 end
               when :content, :content_deferred
-                # Mixed-content runs ride SCALAR ops on the content
-                # row itself — the engine renders CONTENT-kind rows as
-                # bare escaped text. Unreachable from the non-ordered
-                # lane (tree_emittable? refuses content rows); the
-                # ordered lane's unordered leaves land here.
+                # Content text rides SCALAR ops on the content row
+                # itself — the engine renders CONTENT-kind rows as bare
+                # escaped text. A run array on an unordered plan never
+                # lands here (the gate refuses it: the runs interleave
+                # with the element children); the ordered lane's
+                # unordered leaves do.
                 Array(value).each do |run|
                   op_slot(buf, len)
                   buf[len][:kind] = :scalar
@@ -798,7 +894,7 @@ module Lutaml
                   buf[len][:plan_index] = my_index
                   buf[len][:row_index] = row_index
                   len += 1
-                  len = if child_plan[:ordered] || !item.element_order.nil?
+                  len = if PlanSerializer.ordered_walk?(child_plan, item)
                           emit_ordered(buf, len, item, child_plan, register,
                                        child_index, graph)
                         else
