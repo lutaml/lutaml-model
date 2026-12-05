@@ -76,8 +76,11 @@ module Lutaml
               instance.xml_namespace_prefix = node.prefix
             end
             # #909: order summaries are per-instance pinned records —
-            # read-only consumers skip them via the config.
-            if node && plan[:ordered] &&
+            # read-only consumers skip them via the config. Ordered and
+            # sequence models record them: the ordered walk replays
+            # them, and sequence validation reads the element names in
+            # document order (without the record it silently passes).
+            if node && (plan[:ordered] || plan[:sequence]) &&
                 Lutaml::Model::Config.instance.element_order_tracking
               instance.element_order = PlanOrder.build(node, intern)
             end
@@ -330,11 +333,10 @@ module Lutaml
                                                            context: nil)
             end
 
-            if rule.transform.is_a?(Class)
-              rule.transform_value(attr, value, :from, :xml)
-            else
-              value
-            end
+            # The interpretive transform_value: class transformers on
+            # the rule or the attribute, in order (its own fast path
+            # returns the value when there are none).
+            rule.transform_value(attr, value, :from, :xml)
           end
 
           # The interpretive reader casts a Value type that hooks the XML
@@ -654,10 +656,12 @@ module Lutaml
                   next
                 end
 
-                # Non-collection content attrs hold the joined text
-                # (the interpretive path assigns element text, the runs
-                # concatenated).
-                instance.public_send(:"#{attr.name}=", runs.join)
+                # A singular content attribute takes the interpretive
+                # reader's shape: the text runs when the element has
+                # non-text children (validate flags a singular target
+                # holding them), the joined text otherwise.
+                instance.public_send(:"#{attr.name}=",
+                                     content_text(node, runs))
               when :raw
                 raws = raw_strings(value, wire_name)
                 next if raws.empty?
@@ -668,7 +672,16 @@ module Lutaml
                 elements = deferred_elements(value, wire_name, buckets)
                 next if elements.empty?
 
-                args = attr.collection? ? elements : elements.first
+                # The interpretive reader's custom-method contract: a
+                # singular attribute receives its one element, or the
+                # whole array on an over-count (#185); the rule's
+                # transform runs first, on that same value.
+                args = if attr.collection? || elements.size > 1
+                         elements
+                       else
+                         elements.first
+                       end
+                args = import_transformed(rule, attr, args)
                 rule.deserialize(instance, args,
                                  model_class.attributes(register),
                                  model_class)
@@ -823,6 +836,22 @@ module Lutaml
             (run_children || []).flat_map do |group|
               Array.new(group.count) { |j| group.at(j).string_value }
             end
+          end
+
+          # The interpretive XmlElement#text shape for a singular
+          # content attribute: the text runs when the source element
+          # has non-text children (mixed content), the joined text
+          # otherwise. Without a source node (direct hydrator use) the
+          # runs join.
+          def content_text(node, runs)
+            content_element_children?(node) ? runs : runs.join
+          end
+
+          def content_element_children?(node)
+            return false unless node
+
+            node.element_children.any? ||
+              node.children.any? { |child| child.comment? || child.cdata? }
           end
 
           # Native collection rows echo their producing row's name

@@ -50,9 +50,11 @@ module Lutaml
 
         # Name-matched element row kinds eligible for the :unqualified
         # ns form (leptris#1560). Text rows (content) match no element
-        # name and wildcard rows carry their own :any.
-        ROW_KINDS_NS_UNQUALIFIED = %i[scalar collection nested callback
-                                      raw].freeze
+        # name and wildcard rows carry their own :any. Raw captures are
+        # absent on purpose: the interpretive matcher binds a raw rule
+        # by local name whatever the prefix ("capture any element with
+        # that name"), so a raw row keeps the any-qualification form.
+        ROW_KINDS_NS_UNQUALIFIED = %i[scalar collection nested callback].freeze
         # Row kinds whose hydration can dispatch per source node —
         # the only safe claimants of a contested (multi-row) name.
         PER_NODE_ROW_KINDS = %i[nested ordered_deferred
@@ -278,10 +280,23 @@ module Lutaml
                 return opt_out!(:multi_content) if content_rows(rows) >= 1
 
                 mixed_content = true
+                unless attr.collection?
+                  # A singular content attribute takes the interpretive
+                  # reader's shape — the text runs when the element has
+                  # non-text children, the joined text otherwise — which
+                  # only the source node can tell.
+                  needs_nodes = true
+                end
                 compiled << [rule, attr,
                              attr.collection? ? :content : :content_deferred,
                              nil, delegate_ref]
                 rows << { name: "__content__#{compiled.size}", kind: :content }
+              elsif raw_content_rule?(rule, attr)
+                # raw: :content captures the element's INNER XML: no row
+                # kind spells it (a scalar row captures the text only,
+                # an :element row the whole fragment). The interpretive
+                # reader owns the shape.
+                return opt_out!(:content_raw)
               elsif rule.raw_mapping? || rule.raw == :element
                 compiled << [rule, attr, :raw, nil, delegate_ref]
                 rows << { name: rule.name.to_s, kind: :raw }
@@ -298,21 +313,14 @@ module Lutaml
                 rows << { name: rule.name.to_s, kind: :raw }
               else
                 type = attr.type(register)
+                return opt_out!(:nested_collection) if nested_collection_attribute?(attr, type)
+
                 if serializable_type?(type)
                   child = compile(type, register)
-                  if child.nil? &&
-                      !Lutaml::Model::Config.instance.xml_plan_ordered_path
-                    child_mapping = type.mappings_for(:xml, register)
-                    if child_mapping&.ordered? ||
-                        child_mapping&.mixed_content?
-                      # A child refused ONLY by the ordered opt-in gate
-                      # cascades: the bridged-island deferral drops its
-                      # mixed children (customxml schemaRefs), so the
-                      # parent compiles to nil — main's whole-model
-                      # interpretive shape.
-                      return opt_out!(:ordered_opt_in_cascade)
-                    end
+                  if ordered_cascade_refusal?(type, register, child)
+                    return opt_out!(:ordered_opt_in_cascade)
                   end
+
                   needs_nodes = true if child.nil? || child[:ordered]
                   compiled_entry, row = child_row_for(rule, attr, type, child,
                                                       delegate_ref,
@@ -470,10 +478,18 @@ module Lutaml
               return nil
             end
 
+            # Sequence validation reads the parse-built element_order
+            # (validate → order_names): a model declaring a sequence
+            # records it from its source node, nested instances
+            # included, like the ordered shapes.
+            sequence = !mapping.element_sequence.empty?
+            needs_nodes = true if sequence
+
             { descriptor: descriptor, tree: tree, rows: compiled,
               attr_rows: attr_rows, mapping: mapping,
               row_tags: row_tags, namespaced: namespaced,
               ordered: mapping.ordered? || mapping.mixed_content?,
+              sequence: sequence,
               needs_nodes: needs_nodes,
               contested_names: contested.empty? ? nil : contested,
               ns_attr_names: ns_attr_names.empty? ? nil : ns_attr_names,
@@ -796,6 +812,35 @@ module Lutaml
             rule.polymorphic_mapping? ||
               (option.is_a?(::Hash) ? !option.empty? : !!option) ||
               attr.polymorphic? || attr.union?
+          end
+
+          # The unified raw mode (the interpretive rule compiler's
+          # resolve_raw_mode): the rule's own, else the attribute's
+          # raw flag. :content captures the inner XML.
+          def raw_content_rule?(rule, attr)
+            mode = rule.raw || (attr.raw? ? :content : nil)
+            mode == :content
+          end
+
+          # A singular attribute typed as a Collection carries the
+          # collection's own root under the mapped element (the
+          # interpretive nested_collection_attribute unwrap) — a
+          # wrapper-plus-root shape no row spells.
+          def nested_collection_attribute?(attr, type)
+            attr.singular? && type.is_a?(Class) &&
+              type <= ::Lutaml::Model::Collection
+          end
+
+          # A child refused ONLY by the ordered opt-in gate cascades: the
+          # bridged-island deferral drops its mixed children (customxml
+          # schemaRefs), so the parent compiles to nil — main's
+          # whole-model interpretive shape.
+          def ordered_cascade_refusal?(type, register, child)
+            return false unless child.nil?
+            return false if Lutaml::Model::Config.instance.xml_plan_ordered_path
+
+            child_mapping = type.mappings_for(:xml, register)
+            child_mapping&.ordered? || child_mapping&.mixed_content?
           end
 
           def scalar_type?(attr, register)

@@ -334,15 +334,24 @@ RSpec.describe Lutaml::Model::Cli do
 
       after { FileUtils.rm_rf(temp_dir) }
 
-      it "handles malformed XML gracefully" do
+      it "handles malformed XML according to the engine's parse contract" do
         cli.options = options
 
-        # The XML parser is forgiving and creates empty models for malformed XML
-        expect do
-          cli.compare(malformed_xml, files[:target_xml_path])
-        end.to output(
-          a_string_including("Differences between", "Similarity score:"),
-        ).to_stdout
+        # The leptris plan lane parses strictly (malformed XML raises on
+        # every lane, 17a4658d): the CLI reports the parse failure. A
+        # recovering engine (Nokogiri) hands it a best-effort tree and
+        # the comparison runs on that.
+        if Lutaml::Xml.moxml_engine == :leptris
+          expect do
+            cli.compare(malformed_xml, files[:target_xml_path])
+          end.to raise_error(StandardError, /Error parsing file .*malformed\.xml/)
+        else
+          expect do
+            cli.compare(malformed_xml, files[:target_xml_path])
+          end.to output(
+            a_string_including("Differences between", "Similarity score:"),
+          ).to_stdout
+        end
       end
 
       it "raises error when parsing malformed YAML" do

@@ -373,6 +373,145 @@ module ProductionLaneParitySpec
       map_element "type", to: :type
     end
   end
+
+  class RawCapture < Lutaml::Model::Serializable
+    attribute :svg_data, :string
+
+    xml do
+      element "container"
+      map_element "svg", to: :svg_data, raw: :element
+    end
+  end
+
+  class MixedRawCollection < Lutaml::Model::Serializable
+    attribute :name, :string
+    attribute :fragments, :string, collection: true
+
+    xml do
+      element "container"
+      mixed_content
+      map_element "name", to: :name
+      map_element "fragment", to: :fragments, raw: :element
+    end
+  end
+
+  class InnerContent < Lutaml::Model::Serializable
+    attribute :street, :string
+
+    xml do
+      element "address"
+      map_element "street", to: :street, raw: :content
+    end
+  end
+
+  class NestedTitle < Lutaml::Model::Serializable
+    attribute :content, :string
+
+    xml do
+      element "artifact"
+      map_element "content", to: :content
+    end
+  end
+
+  class NestedTitles < Lutaml::Model::Collection
+    instances :items, NestedTitle
+
+    xml do
+      element "title-group"
+      map_element "artifact", to: :items
+    end
+  end
+
+  class NestedBibitem < Lutaml::Model::Serializable
+    attribute :titles, NestedTitles
+
+    xml do
+      element "bibitem"
+      map_element "titles", to: :titles
+    end
+  end
+
+  class Sequenced < Lutaml::Model::Serializable
+    attribute :title, :string
+    attribute :note, :string
+    attribute :size, :string
+
+    xml do
+      element "sequenced"
+      map_element :title, to: :title
+      sequence do
+        map_element :note, to: :note
+        map_element :size, to: :size
+      end
+    end
+  end
+
+  class SequencedHolder < Lutaml::Model::Serializable
+    attribute :items, Sequenced, collection: true
+
+    xml do
+      element "holder"
+      map_element "sequenced", to: :items
+    end
+  end
+
+  class CustomSingular < Lutaml::Model::Serializable
+    attribute :label, :string
+
+    xml do
+      element "custom"
+      map_element "label", to: :label,
+                           with: { from: :label_from, to: :label_to }
+    end
+
+    def self.received
+      @received ||= []
+    end
+
+    def label_from(model, node)
+      self.class.received << node
+      texts = Array(node).map(&:text)
+      model.label = texts.size > 1 ? texts : texts.first
+    end
+
+    def label_to(model, parent, doc); end
+  end
+
+  class SingularContent < Lutaml::Model::Serializable
+    attribute :bold, :string, collection: true
+    attribute :content, :string
+
+    xml do
+      element "r"
+      map_element "bold", to: :bold
+      map_content to: :content
+    end
+  end
+
+  class UnmappedMixedText < Lutaml::Model::Serializable
+    attribute :singular, :string
+    attribute :items, :string, collection: true
+
+    xml do
+      element "container"
+      mixed_content
+      map_element "singular", to: :singular
+      map_element "items", to: :items
+    end
+  end
+
+  # An unordered mapping whose instances may carry a tracked
+  # element_order (the order-tracker pattern, lutaml-model#977).
+  class Tracked < Lutaml::Model::Serializable
+    attribute :singular, :string
+    attribute :items, :string, collection: true
+
+    xml do
+      element "container"
+      map_element "singular", to: :singular
+      map_element "items", to: :items
+    end
+  end
 end
 
 RSpec.describe "production-lane parity" do
@@ -599,6 +738,136 @@ RSpec.describe "production-lane parity" do
       .to raise_error(StandardError, /ABC/)
     expect { ProductionLaneParitySpec::TypeOnly.from_xml("<type>Data</type>") }
       .to raise_error(Lutaml::Model::TypeOnlyMappingError)
+  end
+
+  describe "raw captures" do
+    it "captures an explicitly prefixed element by local name" do
+      doc = ProductionLaneParitySpec::RawCapture.from_xml(
+        '<container xmlns:s="http://www.w3.org/2000/svg"><s:svg><s:rect/></s:svg></container>',
+      )
+      expect(doc.svg_data).to include("<s:svg", "<s:rect")
+    end
+
+    it "injects one captured fragment per order entry of a mixed collection" do
+      xml = <<~XML
+        <container>
+          before
+          <name>multi</name>
+          <fragment id="1">first</fragment>
+          <fragment id="2"><nested>second</nested></fragment>
+          after
+        </container>
+      XML
+      doc = ProductionLaneParitySpec::MixedRawCollection.from_xml(xml)
+      output = doc.to_xml
+
+      expect(output).not_to include("<fragment><fragment")
+      expect(output).to include('id="1"', "first", 'id="2"', "<nested>second</nested>")
+      expect(ProductionLaneParitySpec::MixedRawCollection.from_xml(output).fragments.length)
+        .to eq(2)
+    end
+
+    it "captures the inner XML for raw: :content" do
+      doc = ProductionLaneParitySpec::InnerContent.from_xml(
+        "<address><street><b>123</b> Main St</street></address>",
+      )
+      expect(doc.street).to include("<b>123</b>", "Main St")
+      expect(doc.street).not_to include("<street>")
+      expect(ProductionLaneParitySpec::InnerContent.from_xml(doc.to_xml).street)
+        .to include("<b>123</b>")
+    end
+  end
+
+  describe "sequence validation and element order" do
+    it "flags an out-of-order member on the parsed root" do
+      doc = ProductionLaneParitySpec::Sequenced.from_xml(
+        "<sequenced><size>S</size><note>N</note><title>T</title></sequenced>",
+      )
+      expect(doc.validate).to include(an_instance_of(Lutaml::Model::IncorrectSequenceError))
+
+      ordered = ProductionLaneParitySpec::Sequenced.from_xml(
+        "<sequenced><title>T</title><note>N</note><size>S</size></sequenced>",
+      )
+      expect(ordered.validate).to be_empty
+    end
+
+    it "flags an out-of-order member on a nested member" do
+      doc = ProductionLaneParitySpec::SequencedHolder.from_xml(
+        "<holder><sequenced><title>T</title><size>S</size><note>N</note></sequenced></holder>",
+      )
+      expect(doc.items.first.validate)
+        .to include(an_instance_of(Lutaml::Model::IncorrectSequenceError))
+    end
+
+    it "serializes a parsed sequence model in mapping order" do
+      doc = ProductionLaneParitySpec::Sequenced.from_xml(
+        "<sequenced><note>N</note><size>S</size><title>T</title></sequenced>",
+      )
+      expect(doc.to_xml).to be_xml_equivalent_to(
+        "<sequenced><title>T</title><note>N</note><size>S</size></sequenced>",
+      )
+    end
+
+    it "serializes a tracked element_order on an unordered plan through the ordered walk" do
+      model = ProductionLaneParitySpec::Tracked.new(items: %w[a b], singular: "s")
+      model.element_order = [
+        Lutaml::Xml::Element.new("Element", "items", node_type: :element),
+        Lutaml::Xml::Element.new("Element", "singular", node_type: :element),
+        Lutaml::Xml::Element.new("Element", "items", node_type: :element),
+      ]
+      xml = model.to_xml
+      expect(xml.index("<items>a</items>")).to be < xml.index("<singular>s</singular>")
+      expect(xml.index("<singular>s</singular>")).to be < xml.index("<items>b</items>")
+    end
+  end
+
+  it "hands a singular attribute's over-count to the custom method as a whole array" do
+    klass = ProductionLaneParitySpec::CustomSingular
+    klass.received.clear
+    doc = klass.from_xml("<custom><label>a</label><label>b</label></custom>")
+
+    expect(klass.received.size).to eq(1)
+    expect(klass.received.first).to be_a(Array)
+    expect(doc.label).to eq(%w[a b])
+    expect(doc.validate).to include(an_instance_of(Lutaml::Model::CollectionTrueMissingError))
+  end
+
+  describe "singular content" do
+    it "binds the text runs when the element has element children, and flags the over-count" do
+      source = "<r>one <bold>b</bold> two <bold>c</bold> three</r>"
+      doc = ProductionLaneParitySpec::SingularContent.from_xml(source)
+      expect(doc.content).to eq(["one ", " two ", " three"])
+      expect(doc.validate).to include(an_instance_of(Lutaml::Model::CollectionTrueMissingError))
+      expect(doc.to_xml).to include("one <bold>b</bold> two <bold>c</bold> three")
+
+      plain = ProductionLaneParitySpec::SingularContent.from_xml("<r>plain</r>")
+      expect(plain.content).to eq("plain")
+    end
+  end
+
+  it "round-trips mixed content whose text is unmapped" do
+    source = "<container>before <items>a</items> mid <singular>x</singular> end</container>"
+    parsed = ProductionLaneParitySpec::UnmappedMixedText.from_xml(source)
+
+    expect(parsed.to_xml).to include("before <items>a</items> mid <singular>x</singular> end")
+  end
+
+  it "unwraps a collection's own root under the mapped element" do
+    xml = <<~XML
+      <bibitem>
+        <titles>
+          <title-group>
+            <artifact><content>Title One</content></artifact>
+            <artifact><content>Title Two</content></artifact>
+          </title-group>
+        </titles>
+      </bibitem>
+    XML
+    doc = ProductionLaneParitySpec::NestedBibitem.from_xml(xml)
+
+    expect(doc.titles).to be_a(ProductionLaneParitySpec::NestedTitles)
+    expect(doc.titles.items.map(&:content)).to eq(["Title One", "Title Two"])
+    expect(doc.to_xml).to be_xml_equivalent_to(xml)
   end
 
   describe "conversion caching" do
