@@ -58,7 +58,29 @@ module Lutaml
         PER_NODE_ROW_KINDS = %i[nested ordered_deferred
                                 child_deferred].freeze
 
+        # Signature holder: the (attribute count, rule count) a plan was
+        # compiled against, keyed like PLAN_CACHE.
+        PLAN_SIGNATURES = ::Class.new do
+          class << self
+            def cache
+              @cache ||= {}
+            end
+          end
+        end.cache
+
         class << self
+          # Drop every compiled plan of a model class: its caches were
+          # cleared (Serialization#clear_cache).
+          def invalidate!(model_class)
+            PLAN_CACHE.each_key.to_a.each do |key|
+              next unless key.first.equal?(model_class)
+
+              PLAN_CACHE.delete(key)
+              PLAN_SIGNATURES.delete(key)
+            end
+            nil
+          end
+
           def compile(model_class, register)
             # Version gate: below MIN_LEPTRIS_VERSION (the single
             # capability floor) gems take the interpretive path via
@@ -77,7 +99,19 @@ module Lutaml
             )
 
             key = [model_class, register]
-            return PLAN_CACHE[key] if PLAN_CACHE.key?(key)
+            # A late-added attribute or rule (the XMI extension loader
+            # re-runs the xml DSL on a defined class) must reach the plan:
+            # the compiled shape is checked against the class's current
+            # attribute and rule counts.
+            signature = plan_signature(model_class, register)
+            if PLAN_CACHE.key?(key)
+              return PLAN_CACHE[key] if PLAN_SIGNATURES[key] == signature
+
+              # The class changed under its compiled plan (the XMI
+              # extension loader re-runs the xml DSL on a defined class):
+              # a late-bound class belongs to the interpretive pipeline.
+              return opt_out!(:class_changed)
+            end
 
             # Cycle guard: a self-referential model (JATS sec-in-sec) must
             # resolve to nil — the interpretive pipeline owns it. The guard
@@ -94,10 +128,21 @@ module Lutaml
 
             stack.push(key)
             begin
-              PLAN_CACHE[key] = build(model_class, register)
+              PLAN_CACHE[key] = plan = build(model_class, register)
+              PLAN_SIGNATURES[key] = signature
             ensure
               stack.pop
             end
+            plan
+          end
+
+          def plan_signature(model_class, register)
+            return nil unless model_class.is_a?(Class) &&
+              model_class.include?(::Lutaml::Model::Serialize)
+
+            mapping = model_class.mappings_for(:xml, register)
+            [model_class.attributes(register).size,
+             mapping&.mappings(register)&.size]
           end
 
           private
@@ -138,7 +183,7 @@ module Lutaml
             rows = []
             attr_rows = [] # [[rule, attr, row_name]] hydration metadata
             plan_attrs = [] # [{name:, kind:}] rows for the engine plan
-            compiled = [] # [rule, attr, kind, spelling, delegate_target]
+            compiled = [] # [rule, attr, kind, spelling, delegate_name(, type)]
             ns_attr_names = [] # exact-URI attribute rows (ambiguity guard)
             # Local-name claim tallies for attribute rows: a name claimed
             # by both an exact-URI row and a plain (any-namespace) row
@@ -150,9 +195,26 @@ module Lutaml
             cdata = false
             mixed_content = false
             needs_nodes = false
-            collection_defaults = [] # collection attrs with element rows
             tag = 100 # type_tag echo space for callback-routed rows
             model_ns = plan_namespace(model_class, mapping, register)
+            # The interpretive writer's elementFormDefault contract
+            # (ElementBuilder.determine_element_namespace +
+            # DeclarationPlanner's blank-namespace rule) for a locally
+            # declared element with no namespace of its own:
+            # - form explicitly :qualified — it inherits the namespace
+            # - form explicitly :unqualified — :unqualified: spelled bare
+            #   whatever the root carries
+            # - form not set — :blank: it is in NO namespace of its own;
+            #   the serializer spells it through the enclosing
+            #   namespace's format and, under the default-namespace
+            #   one, opts it out with xmlns="" (BlankScope)
+            # Rows whose type or child model declares a namespace keep it.
+            ns_class = mapping.namespace_class
+            declared_form = if ns_class&.element_form_default_set?
+                              ns_class.element_form_default
+                            end
+            unqualified_form = declared_form == :unqualified
+            blank_form = !ns_class.nil? && declared_form.nil?
 
             # Collection rows are NATIVE since leptris 1.9.178 —
             # collection values echo name and type_tag (the #220 gap is
@@ -170,8 +232,21 @@ module Lutaml
                      else
                        model_class.attributes(register)[rule.to]
                      end
+              # Rows carry the delegate NAME: every lane sends it to the
+              # instance (value_of). The target attribute above only
+              # resolves the child attribute type here; storing it in the
+              # row made every delegate: rule crash the leptris lanes.
+              delegate_ref = delegate_target && rule.delegate
               return opt_out!(:attr_nil) if attr.nil?
               return opt_out!(:derived) if attr.derived?
+
+              # A Hash-typed value has no scalar spelling: the interpretive
+              # writer expands it into child elements and the reader
+              # rebuilds it (a scalar row serialized its to_s and crashed
+              # Hash.cast on the way back).
+              attr_type = attr.type(register)
+              return opt_out!(:hash_typed) if attr_type.is_a?(Class) &&
+                attr_type <= ::Lutaml::Model::Type::Hash
 
               # Partition rows (TODO 34 step 2) ride native predicates
               # only in the plain-capture shape; any other when_attribute
@@ -186,13 +261,6 @@ module Lutaml
                   !(t.is_a?(Class) &&
                     t.include?(::Lutaml::Model::Serialize))
                 return opt_out!(:non_plain_partition) unless plain_partition
-              end
-
-              # Interpretive hydration materializes every mapped
-              # collection, present or not; the fast path mirrors with
-              # constructor-time empty arrays.
-              unless rule.attribute? || !attr.collection?
-                collection_defaults << attr.name.to_sym
               end
 
               # Fragment deferrals lose ancestor namespace context —
@@ -212,21 +280,21 @@ module Lutaml
                 mixed_content = true
                 compiled << [rule, attr,
                              attr.collection? ? :content : :content_deferred,
-                             nil, delegate_target]
+                             nil, delegate_ref]
                 rows << { name: "__content__#{compiled.size}", kind: :content }
               elsif rule.raw_mapping? || rule.raw == :element
-                compiled << [rule, attr, :raw, nil, delegate_target]
+                compiled << [rule, attr, :raw, nil, delegate_ref]
                 rows << { name: rule.name.to_s, kind: :raw }
               elsif rule.has_custom_method_for_deserialization?
                 needs_nodes = true
-                compiled << [rule, attr, :custom_method, nil, delegate_target]
+                compiled << [rule, attr, :custom_method, nil, delegate_ref]
                 rows << { name: rule.name.to_s, kind: :raw }
-              elsif rule.polymorphic_mapping? || attr.polymorphic? || attr.union?
+              elsif polymorphic_shape?(rule, attr)
                 type = attr.type(register)
                 return opt_out!(:non_serializable_poly) unless serializable_type?(type) || attr.union?
 
                 needs_nodes = true
-                compiled << [rule, attr, :polymorphic, nil, delegate_target]
+                compiled << [rule, attr, :polymorphic, nil, delegate_ref]
                 rows << { name: rule.name.to_s, kind: :raw }
               else
                 type = attr.type(register)
@@ -247,15 +315,21 @@ module Lutaml
                   end
                   needs_nodes = true if child.nil? || child[:ordered]
                   compiled_entry, row = child_row_for(rule, attr, type, child,
-                                                      delegate_target,
-                                                      model_ns)
+                                                      delegate_ref,
+                                                      model_ns,
+                                                      local_element_form(
+                                                        child && child[:tree][:ns],
+                                                        model_ns, rule,
+                                                        unqualified_form,
+                                                        blank_form
+                                                      ))
                   compiled << compiled_entry
                   needs_nodes ||= child && child[:needs_nodes]
                   rows << row
                 elsif rule.multiple_mappings?
                   rule.name.each do |spelling|
                     compiled << [rule, attr, :spelling, spelling.to_s,
-                                 delegate_target]
+                                 delegate_ref]
                     rows << { name: spelling.to_s, kind: :callback,
                               type_tag: (tag += 1) }
                   end
@@ -263,22 +337,12 @@ module Lutaml
                   return opt_out!(:non_scalar) unless scalar_type?(attr, register)
 
                   row = { name: rule.name.to_s }
-                  if rule.namespace_set?
-                    row[:ns] = child_ns(rule, model_ns)
-                  else
-                    # The interpretive writer qualifies an element row
-                    # by its attribute's type namespace when the rule
-                    # declares none (resolve step 4). Rows without the
-                    # type form inherit the tree namespace and land
-                    # under the wrong default xmlns (uniword
-                    # CoreProperties: <dc:title> spelled <title>).
-                    type_ns_form = element_type_ns_form(rule, attr,
-                                                        register, model_ns)
-                    return opt_out!(:elem_type_ns_symbol) if type_ns_form == :bail_symbol
-                    return opt_out!(:elem_type_ns_aliases) if type_ns_form == :bail_aliases
+                  ns = scalar_row_ns(rule, attr, register, model_ns,
+                                     unqualified_form, blank_form)
+                  return opt_out!(:elem_type_ns_symbol) if ns == :bail_symbol
+                  return opt_out!(:elem_type_ns_aliases) if ns == :bail_aliases
 
-                    row[:ns] = type_ns_form if type_ns_form
-                  end
+                  row[:ns] = ns if ns
                   # lutaml-model#88: same-name rows partitioned by the
                   # rule's discriminator ride the engine's exclusive
                   # predicate match (leptris 1.9.221+, #1272).
@@ -286,11 +350,11 @@ module Lutaml
 
                   if attr.collection?
                     compiled << [rule, attr, :collection_native, nil,
-                                 delegate_target]
+                                 delegate_ref]
                     rows << row.merge(kind: :collection)
                   else
                     cdata ||= rule.cdata
-                    compiled << [rule, attr, :scalar, nil, delegate_target]
+                    compiled << [rule, attr, :scalar, nil, delegate_ref]
                     rows << row.merge(kind: :scalar)
                   end
                 end
@@ -391,7 +455,17 @@ module Lutaml
               # Lazy: the leptris require only belongs on the
               # engines-enabled path.
               require "leptris/xml/descriptor"
-              descriptor = ::Leptris::XML::Descriptor.build(**tree)
+              # :blank is the serializer's no-namespace form. The engine
+              # captures such a row by name at any qualification (no ns
+              # form — main's behavior for a locally declared element):
+              # the source may spell it bare or with the parent's
+              # prefix, and the instance's own format preservation
+              # decides the spelling on the way out.
+              descriptor = ::Leptris::XML::Descriptor.build(
+                **tree, children: rows.map do |r|
+                  r[:ns] == :blank ? r.except(:ns) : r
+                end
+              )
             rescue StandardError
               return nil
             end
@@ -401,7 +475,6 @@ module Lutaml
               row_tags: row_tags, namespaced: namespaced,
               ordered: mapping.ordered? || mapping.mixed_content?,
               needs_nodes: needs_nodes,
-              collection_defaults: collection_defaults,
               contested_names: contested.empty? ? nil : contested,
               ns_attr_names: ns_attr_names.empty? ? nil : ns_attr_names,
               wildcard_tag: (wildcard_tag if defined?(wildcard_tag)) }
@@ -531,20 +604,73 @@ module Lutaml
           #   rows; nothing is lost under a namespaced parent.
           # - otherwise: :nested with the child's tree.
           # Returns [[compiled tuple], tree row].
-          def child_row_for(rule, attr, type, child, delegate_target,
-                            model_ns)
+          def child_row_for(rule, attr, type, child, delegate_ref,
+                            model_ns, local_form = nil)
             if child.nil?
-              [[rule, attr, :child_deferred, nil, delegate_target, type],
+              [[rule, attr, :child_deferred, nil, delegate_ref, type],
                { name: rule.name.to_s, kind: :raw }]
             elsif child[:ordered]
-              [[rule, attr, :ordered_deferred, nil, delegate_target, type],
+              [[rule, attr, :ordered_deferred, nil, delegate_ref, type],
                { name: rule.name.to_s, kind: :raw }]
             else
               row = { name: rule.name.to_s, kind: :nested,
                       plan: child[:tree] }
-              row[:ns] = child_ns(rule, model_ns) if rule.namespace_set?
-              [[rule, attr, :nested, nil, delegate_target, type], row]
+              if rule.namespace_set?
+                row[:ns] = child_ns(rule, model_ns)
+              elsif local_form
+                row[:ns] = local_form
+              end
+              [[rule, attr, :nested, nil, delegate_ref, type], row]
             end
+          end
+
+          # The ns form of a scalar element row: the rule's own
+          # namespace, else the attribute type's (the interpretive
+          # resolve step 4 — nil when it equals the model's own), else
+          # the local element's form per the parent mapping's
+          # elementFormDefault. A locally declared scalar under an
+          # explicitly :unqualified parent in its own namespace is
+          # spelled bare (apply_unqualified_form_default); a type with
+          # no namespace at all follows the parent's form. Returns the
+          # opt-out clause when the type form is not row-expressible.
+          def scalar_row_ns(rule, attr, register, model_ns, unqualified_form,
+                            blank_form)
+            return child_ns(rule, model_ns) if rule.namespace_set?
+
+            type_ns_form = element_type_ns_form(rule, attr, register, model_ns)
+            return type_ns_form if type_ns_form
+            return unless unqualified_row?(rule)
+
+            local_element_form(nil, model_ns, rule, unqualified_form,
+                               blank_form &&
+                                 attr.type_namespace_class(register).nil?)
+          end
+
+          # The ns form of a locally declared element (no rule
+          # namespace), per the parent mapping's elementFormDefault: the
+          # element's own namespace (a nested model's) is kept unless the
+          # explicit :unqualified form spells it bare; without one it
+          # follows the parent's form — :unqualified, or :blank (no
+          # namespace) when the form is not set.
+          def local_element_form(own_ns, model_ns, rule, unqualified_form,
+                                 blank_form)
+            return unless unqualified_row?(rule)
+
+            # The rule's own form: :unqualified always spells bare
+            # (determine_element_namespace priority 3), whatever the
+            # parent's form declares.
+            return :unqualified if rule.form == :unqualified
+
+            own_uri = own_ns.is_a?(::Hash) ? own_ns[:exact] : nil
+            if own_uri
+              return :unqualified if unqualified_form &&
+                own_uri == model_ns&.[](:exact)
+            elsif unqualified_form
+              return :unqualified
+            elsif blank_form
+              return :blank
+            end
+            nil
           end
 
           def compilable_mapping?(mapping)
@@ -636,6 +762,13 @@ module Lutaml
             form
           end
 
+          # A locally declared element the writer would leave to its
+          # parent's form: no rule namespace, and no :qualified form
+          # override forcing inheritance.
+          def unqualified_row?(rule)
+            !rule.namespace_set? && rule.form != :qualified
+          end
+
           def content_rows(rows)
             rows.count { |r| r[:kind] == :content }
           end
@@ -651,6 +784,18 @@ module Lutaml
 
             { exact: ns_class.uri.to_s,
               prefix: ns_class.prefix_default&.to_s }
+          end
+
+          # Whether a row resolves its child class at parse time — the
+          # interpretive cast's own inputs: the rule's polymorphic option
+          # (a class map or `true`), its legacy polymorphic_map, the
+          # attribute's polymorphic class, or a union. Such a row defers
+          # its subtree to the interpretive cast.
+          def polymorphic_shape?(rule, attr)
+            option = rule.polymorphic
+            rule.polymorphic_mapping? ||
+              (option.is_a?(::Hash) ? !option.empty? : !!option) ||
+              attr.polymorphic? || attr.union?
           end
 
           def scalar_type?(attr, register)

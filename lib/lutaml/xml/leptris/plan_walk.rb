@@ -20,6 +20,7 @@ module Lutaml
             document = ::Leptris::XML.parse(xml)
             root = document.root
             return nil unless root && root.name == plan[:tree][:name]
+            return nil if PlanHydrator.xsi_nil_below_root?(root)
 
             PlanHydrator.call(model_class, plan,
                               plan[:descriptor].walk(root),
