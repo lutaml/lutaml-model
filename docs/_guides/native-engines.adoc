@@ -82,9 +82,15 @@ whose `elementFormDefault` is not set are in no namespace: under a
 default-namespace root they opt out with `xmlns=""`; an explicitly
 `unqualified` form keeps the default-namespace root and bare locals;
 `render_nil` / `render_empty` policies render their `xsi:nil` or blank
-element exactly as the standard pipeline does. One shape stays
-interpretive: an `xsi:nil` mark on a nested element (below the root's
-own children), which the engine walk does not surface.
+element exactly as the standard pipeline does. A model declaring a
+`sequence` records its parse-built element order on the fast path too,
+so `validate` reports an out-of-order member there as it does on the
+standard pipeline. Two shapes ride the standard pipeline by design —
+`raw: :content` captures (an element's inner XML) and a singular
+attribute typed as a `Collection`, whose own root element rides under
+the mapped one — and one stays interpretive for an engine reason: an
+`xsi:nil` mark on a nested element (below the root's own children),
+which the engine walk does not surface.
 
 Version floor note: leptris 1.9.320+ retains child-row namespace
 URIs engine-side and matches plain attribute rows against

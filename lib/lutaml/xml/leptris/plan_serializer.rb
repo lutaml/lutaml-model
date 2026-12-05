@@ -97,10 +97,10 @@ module Lutaml
             # (namespaced spellings are instance-dependent; ordered,
             # wildcard, raw, and callback shapes are not
             # ops-expressible).
-            # element_order is the order contract: a model carrying it —
-            # parse-captured or programmatically tracked (#977) — must
-            # serialize through the ordered walk, not the flat
-            # schema-order native ops layout.
+            # element_order is the order contract: a model carrying a
+            # tracked one (#977) serializes through the ordered walk
+            # below, not the flat schema-order native ops layout — the
+            # native gate refuses those instances.
             return NativeEmission.emit(instance, plan, register) if
               NativeEmission.compatible?(plan, instance, register)
 
@@ -125,7 +125,7 @@ module Lutaml
               root.set_attribute("xsi:schemaLocation",
                                  instance.raw_schema_location)
             end
-            built = if plan[:ordered] || !instance.element_order.nil?
+            built = if ordered_walk?(plan, instance)
                       build_ordered(root, instance, plan, doc, register, ns_ctx,
                                     scope: BlankScope.new(ns_ctx.default_namespace,
                                                           false, pretty))
@@ -433,7 +433,7 @@ module Lutaml
                              scope, ns_ctx),
                   )
                   ns_ctx&.collect(child_plan[:tree])
-                  if child_plan[:ordered] || !item.element_order.nil?
+                  if ordered_walk?(child_plan, item)
                     build_ordered(child, item, child_plan,
                                   doc, reg, ns_ctx, form,
                                   scope: child_scope) || return
@@ -452,8 +452,14 @@ module Lutaml
                 # deferred rows ride the fast lane untouched.
                 return nil unless Array(value).empty?
               when :content, :content_deferred
-                Array(value).each do |run|
-                  append_text(element, run.to_s, doc, cdata: rule.cdata)
+                if value.is_a?(::Array)
+                  # The interpretive apply_mixed_content: the runs
+                  # interleave with the element children emitted so far
+                  # — the first before the first element, each next one
+                  # after an element, a trailing run appended.
+                  interleave_runs(element, value, doc, cdata: rule.cdata)
+                else
+                  append_text(element, value.to_s, doc, cdata: rule.cdata)
                 end
               end
             end
@@ -685,7 +691,7 @@ module Lutaml
                     scope,
                     qualify!(child, child_ns, blank, scope, ns_ctx),
                   )
-                  if child_plan[:ordered] || !item.element_order.nil?
+                  if ordered_walk?(child_plan, item)
                     return nil unless build_ordered(child, item, child_plan,
                                                     doc, reg, ns_ctx, child_ns,
                                                     scope: child_scope)
@@ -694,7 +700,18 @@ module Lutaml
                           scope: child_scope) || return
                   end
                 when :raw
-                  element.add_child(value.to_s) unless value.nil?
+                  # One captured fragment per order entry — the
+                  # interpretive walk's per-value raw injection. A
+                  # collection's fragments were injected whole at the
+                  # first entry (the rest arriving as a Ruby array
+                  # spelling).
+                  items = value.is_a?(::Array) ? value : [value]
+                  index = element_indices[dispatch_key]
+                  next unless index < items.length
+
+                  element_indices[dispatch_key] += 1
+                  raw = items[index]
+                  element.add_child(raw.to_s) unless raw.nil? || raw.to_s.empty?
                 when :child_deferred
                   # Valued cycle-point children: interpretive lane (see
                   # build).
@@ -746,6 +763,22 @@ module Lutaml
 
           def order_entry?(object)
             RECONCILER.order_entry?(object)
+          end
+
+          # Whether an instance serializes through the ordered walk: an
+          # ordered/mixed plan, or an instance carrying a programmatically
+          # tracked element_order (the order-tracker pattern, lutaml-model
+          # #977) whatever its mapping declares. A parse-built record on
+          # an unordered plan does not reroute — sequence validation reads
+          # it, and the interpretive writer emits mapping order there. The
+          # plan lane's parse-built record is PlanOrder.build's frozen
+          # array; a tracked one is mutable (entries are appended).
+          def ordered_walk?(plan, instance)
+            return true if plan[:ordered]
+            return false unless instance.is_a?(::Lutaml::Model::Serialize)
+
+            order = instance.element_order
+            !order.nil? && !order.empty? && !order.frozen?
           end
 
           # [attribute name, serialized name] -> CompiledRule for one
@@ -858,7 +891,7 @@ module Lutaml
                   child_scope = subtree_scope(
                     scope, qualify!(child, child_ns, blank, scope, ns_ctx)
                   )
-                  if child_plan[:ordered] || !item.element_order.nil?
+                  if ordered_walk?(child_plan, item)
                     return nil unless build_ordered(child, item, child_plan,
                                                     doc, reg, ns_ctx, child_ns,
                                                     scope: child_scope)
@@ -1079,7 +1112,7 @@ module Lutaml
           # Shared with NativeEmission's gate: the order-entry predicate,
           # the render-policy placeholder and the coverage pre-check
           # decide what the ops lane cannot serve.
-          public :order_entry?, :placeholder_for, :order_uncovered?
+          public :order_entry?, :ordered_walk?, :placeholder_for, :order_uncovered?
 
           # Whether a row's value reaches the output at all — the
           # interpretive should_skip_value? contract (RenderPolicy): an
@@ -1112,7 +1145,7 @@ module Lutaml
           # FFI::Pointer wrapper per fresh node, the last per-row
           # Ruby-side allocation on the DOM build.
           def append_text(parent, text, doc, cdata: false)
-            node = cdata ? doc.create_cdata(text) : doc.create_text_node(text)
+            node = text_node(doc, text, cdata)
             status = ::Leptris::XML::FFI.leptris_element_add_child_addr(
               parent.c_address, node.c_address
             )
@@ -1122,6 +1155,27 @@ module Lutaml
             end
 
             node
+          end
+
+          def text_node(doc, text, cdata)
+            cdata ? doc.create_cdata(text) : doc.create_text_node(text)
+          end
+
+          # The interpretive apply_mixed_content over the children emitted
+          # so far: the runs interleave with them — the first before the
+          # first child, each next one after a child, a trailing run
+          # appended (the #1164 tail).
+          def interleave_runs(element, runs, doc, cdata: false)
+            existing = element.children
+            nodes = runs.map do |run|
+              run.nil? || run.to_s.empty? ? nil : text_node(doc, run.to_s, cdata)
+            end
+            interleaved = [nodes[0]]
+            existing.each_with_index do |child, index|
+              interleaved << child << nodes[index + 1]
+            end
+            interleaved.concat(nodes[(existing.size + 1)..] || [])
+            element.children = interleaved.compact
           end
 
           # Whether a Value type hooks the XML format through its own

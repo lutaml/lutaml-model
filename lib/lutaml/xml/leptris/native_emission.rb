@@ -60,6 +60,11 @@ module Lutaml
           # A nil instance runs the static checks only.
           def compatible?(plan, instance = nil, register = nil)
             return false if plan.nil?
+            # A tracked element_order on an unordered plan (#977) is the
+            # DOM lane's ordered walk; the flat ops layout emits mapping
+            # order.
+            return false if instance && !plan[:ordered] &&
+              PlanSerializer.ordered_walk?(plan, instance)
             return false if namespaced_tree?(plan[:tree]) &&
               !engine_ns_prefix_safe?
             return false unless ordered_ns_emittable?(plan, instance)
@@ -283,6 +288,14 @@ module Lutaml
             return true unless instance.is_a?(::Lutaml::Model::Serialize)
 
             plan[:rows].each do |(rule, attr, kind, _sp, delegate, _type)|
+              # Content runs of an unordered plan interleave with the
+              # element children (the interpretive apply_mixed_content);
+              # the flat ops layout emits mapping order.
+              if !plan[:ordered] && attr &&
+                  PlanSerializer::CONTENT_KINDS.include?(kind) &&
+                  value_of(instance, attr, delegate).is_a?(::Array)
+                return false
+              end
               next unless rule.name
 
               # A type hooking the XML format through its own to_xml is
@@ -638,6 +651,10 @@ module Lutaml
                 text_node_index += 1
                 next if text.nil?
                 next if content_attr.nil? && text.strip.empty?
+                # Text with no content row to ride (mixed content whose
+                # text is unmapped) has no ops spelling: the DOM lane
+                # emits it as a bare text node.
+                return nil unless content_entry
 
                 op_slot(buf, len)
                 buf[len][:kind] = :scalar
@@ -701,7 +718,7 @@ module Lutaml
                   buf[len][:plan_index] = my_index
                   buf[len][:row_index] = row_index
                   len += 1
-                  len = if child_plan[:ordered] || !item.element_order.nil?
+                  len = if PlanSerializer.ordered_walk?(child_plan, item)
                           emit_ordered(buf, len, item, child_plan, register,
                                        child_index, graph)
                         else
@@ -843,11 +860,12 @@ module Lutaml
                   len += 1
                 end
               when :content, :content_deferred
-                # Mixed-content runs ride SCALAR ops on the content
-                # row itself — the engine renders CONTENT-kind rows as
-                # bare escaped text. Unreachable from the non-ordered
-                # lane (tree_emittable? refuses content rows); the
-                # ordered lane's unordered leaves land here.
+                # Content text rides SCALAR ops on the content row
+                # itself — the engine renders CONTENT-kind rows as bare
+                # escaped text. A run array on an unordered plan never
+                # lands here (the gate refuses it: the runs interleave
+                # with the element children); the ordered lane's
+                # unordered leaves do.
                 Array(value).each do |run|
                   op_slot(buf, len)
                   buf[len][:kind] = :scalar
@@ -876,7 +894,7 @@ module Lutaml
                   buf[len][:plan_index] = my_index
                   buf[len][:row_index] = row_index
                   len += 1
-                  len = if child_plan[:ordered] || !item.element_order.nil?
+                  len = if PlanSerializer.ordered_walk?(child_plan, item)
                           emit_ordered(buf, len, item, child_plan, register,
                                        child_index, graph)
                         else

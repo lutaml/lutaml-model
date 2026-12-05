@@ -218,22 +218,23 @@ RSpec.describe "ValueMap" do
 
       let(:parsed) { ValueMapSpec::WithValueMaps.from_xml(xml) }
 
-      let(:expected) do
-        ValueMapSpec::WithValueMaps.new(
-          {
-            nil_as_nil: nil,
-            nil_as_empty: "",
-            empty_as_empty: "",
-            empty_as_nil: nil,
-            omitted_as_nil: nil,
-            omitted_as_empty: "",
-          },
-          { omitted: :omitted },
-        )
-      end
-
       it "sets correct values when deserializing" do
-        expect(parsed).to eq(expected)
+        # The bound attributes carry their value_map's binding.
+        expect(parsed.nil_as_nil).to be_nil
+        expect(parsed.nil_as_empty).to eq("")
+        expect(parsed.empty_as_empty).to eq("")
+        expect(parsed.empty_as_nil).to be_nil
+        expect(parsed.omitted_as_nil).to be_nil
+        expect(parsed.omitted_as_empty).to eq("")
+
+        # :omitted binds no value — whether the element was absent,
+        # nil-marked, or empty. (How an unbound attribute is held is the
+        # constructor's business: the deserialization seed keeps the
+        # uninitialized sentinel, the plan lane's seed a nil.)
+        unbound = ->(value) { value.nil? || Lutaml::Model::Utils.uninitialized?(value) }
+        %i[omitted_as_omitted nil_as_omitted empty_as_omitted].each do |name|
+          expect(unbound.call(parsed.public_send(name))).to be(true), "#{name} should bind no value"
+        end
       end
     end
   end

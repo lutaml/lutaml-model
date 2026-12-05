@@ -266,9 +266,14 @@ RSpec.describe "Group" do
     let(:mapper) { GroupSpec::CeramicCollection }
 
     it "raises error if type-only class used directly for parsing" do
+      # A well-formed document: the model's own error must be the one
+      # raised, not an engine's verdict on the input (a strict lane
+      # rejects a two-root fragment before the model is consulted).
       xml = <<~XML
-        <type>Data</type>
-        <name>Smith</name>
+        <ceramic>
+          <type>Data</type>
+          <name>Smith</name>
+        </ceramic>
       XML
 
       expect { GroupSpec::Ceramic.from_xml(xml) }.to raise_error(
