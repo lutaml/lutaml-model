@@ -18,6 +18,7 @@ module Lutaml
         # Row kinds whose child type/plan resolve once per plan (see
         # child_row_plans).
         CHILD_ROW_KINDS = %i[nested ordered_deferred].freeze
+        XSI_URI = "http://www.w3.org/2001/XMLSchema-instance"
 
         class << self
           # plan: the compiled plan entry for model_class
@@ -50,15 +51,15 @@ module Lutaml
             buckets = if node && plan[:needs_nodes]
                         element_buckets(node, plan[:contested_names])
                       end
-            attr_kwargs = attributes_kwargs(plan, value, node)
+            attr_kwargs = attributes_kwargs(plan, value, node, register)
             child_kwargs, children, delegates, run_children =
               children_kwargs(model_class, plan, value, buckets, register,
-                              intern)
-            plan[:collection_defaults].each do |name|
-              next if attr_kwargs.key?(name) || child_kwargs.key?(name)
-
-              child_kwargs[name] = []
-            end
+                              intern, node: node)
+            # A collection absent from the document keeps the
+            # deserialization seed's lazy sentinel and its default mark
+            # — the interpretive parse's state. The reader materializes
+            # [], and a later nil write leaves the untouched collection
+            # empty rather than nil (the parsed-model mutation contract).
             # TODO.max-perf/33: the bulk constructor — allocate +
             # compiled writers, from_hash semantics — measured ~30x on
             # hydration-heavy corpora versus the generic constructor.
@@ -97,7 +98,7 @@ module Lutaml
             end
             interpret_deferred(model_class, plan, value, instance, node,
                                buckets, run_children)
-            route_delegates(delegates, instance)
+            route_delegates(delegates, instance, register)
             CollectionConsolidation.call(instance, register)
             instance
           end
@@ -188,7 +189,8 @@ module Lutaml
             Lutaml::Model::Config.default_register
           end
 
-          def attributes_kwargs(plan, value, node = nil)
+          def attributes_kwargs(plan, value, node = nil, register = nil)
+            register ||= Lutaml::Model::Config.default_register
             kwargs = {}
             sole_claimants = sole_claimant_names(plan)
             ns_attr_names = plan[:ns_attr_names]
@@ -219,7 +221,8 @@ module Lutaml
               if rule.as_list && rule.as_list[:import]
                 v = rule.as_list[:import].call(v)
               end
-              kwargs[attr.name.to_sym] = v
+              kwargs[attr.name.to_sym] = import_transformed(rule, attr,
+                                                             xml_hooked_cast(attr, v, register))
             end
             kwargs
           end
@@ -250,11 +253,10 @@ module Lutaml
             false
           end
 
-          # A captured-but-empty child marshals as a nil string value.
-          # The interpretive pipeline classifies the raw "" through the
-          # rule's value map (:empty key) — the :empty directive (the
-          # plain-rule default) keeps it as "", :nil binds nil, and any
-          # other directive means uninitialized, i.e. no binding.
+          # An empty capture binds through the rule's value map: a
+          # blank element through the :empty key — the :empty directive
+          # (the plain-rule default) keeps it as "", :nil binds nil, and
+          # any other directive means uninitialized, i.e. no binding.
           def mapped_empty_value(rule)
             case rule.value_map(:from)[:empty]
             when :nil then nil
@@ -263,20 +265,127 @@ module Lutaml
             end
           end
 
-          def mapped_capture_values(values, rule)
-            return values unless values.include?(nil)
+          # An xsi:nil="true" element binds through the :nil key
+          # (Attribute#apply_value_map's contract — the interpretive
+          # nil_element? read).
+          def mapped_nil_value(rule, attr)
+            case rule.value_map(:from)[:nil]
+            when :nil then nil
+            when :empty then attr.collection? ? [] : ""
+            else :skip
+            end
+          end
 
-            mapped = mapped_empty_value(rule)
+          # An absent element's binding through the value_map :omitted key
+          # when it names a typed empty ("" or the empty collection). The
+          # default :nil directive leaves the attribute unbound — the
+          # constructor's default seeding and a writer-assigned value
+          # (#922) own an absent attribute, never an explicit nil.
+          def mapped_omitted_value(rule, attr)
+            if rule.value_map(:from)[:omitted] == :empty
+              attr.collection? ? [] : ""
+            else
+              :skip
+            end
+          end
+
+          def empty_capture_value(rule, attr, marked)
+            marked ? mapped_nil_value(rule, attr) : mapped_empty_value(rule)
+          end
+
+          # A collection's captured items. One blank or nil-marked
+          # element is an empty collection (the interpretive
+          # normalized_value_for_attr rule). A multi-item capture is
+          # left alone by the interpretive value map — items bind raw,
+          # a blank element staying "" — except that a nil-marked
+          # element reads nil (the nil_element? rule).
+          def capture_collection_values(values, rule, attr, name, node)
+            return values unless attr.collection?
+            return [] if values.length == 1 &&
+              (values[0].nil? || values[0] == "")
+            return values unless values.include?(nil) || values.include?("")
+
+            marks = xsi_nil_marks(node)
             out = []
-            values.each do |item|
-              if item.nil?
-                out << mapped unless mapped == :skip
+            values.each_with_index do |item, rank|
+              if marked?(marks, name, rank) && (item.nil? || item == "")
+                out << nil
+              elsif item.nil?
+                bound = mapped_empty_value(rule)
+                out << bound unless bound == :skip
               else
                 out << item
               end
             end
             out
           end
+
+          # The interpretive reader's two transform lanes
+          # (handle_transform_method): a hash/proc transform on the rule or
+          # the attribute rides ImportTransformer (transform_dispatch
+          # :import); a class transform rides transform_value.
+          def import_transformed(rule, attr, value)
+            if Lutaml::Model::MappingRule.transform_dispatch(rule, attr) == :import
+              return Lutaml::Model::ImportTransformer.call(value, rule, attr,
+                                                           context: nil)
+            end
+
+            if rule.transform.is_a?(Class)
+              rule.transform_value(attr, value, :from, :xml)
+            else
+              value
+            end
+          end
+
+          # The interpretive reader casts a Value type that hooks the XML
+          # format through its own class method (from_xml) via the
+          # attribute's format-aware cast (normalize_xml_value); plain
+          # scalars stay raw for the constructor's cast.
+          def xml_hooked_cast(attr, raw, register)
+            return raw if raw.nil?
+            return raw unless PlanSerializer.custom_xml_type?(attr.type(register))
+
+            attr.cast(raw, :xml, register)
+          end
+
+          # Child elements carrying xsi:nil="true", as
+          # {wire name => {same-name sibling rank => true}} — the
+          # engine walk does not surface the mark, so it is read from
+          # the source node on the first empty capture that needs it.
+          # Without a source node (a nested model hydrated from walk
+          # values alone) nothing is marked.
+          def xsi_nil_marks(node)
+            return {} unless node
+
+            marks = {}
+            ranks = ::Hash.new(0)
+            node.element_children.each do |child|
+              rank = ranks[child.name]
+              ranks[child.name] = rank + 1
+              next unless child["xsi:nil"] == "true"
+
+              (marks[child.name] ||= {})[rank] = true
+            end
+            marks
+          end
+
+          def marked?(marks, name, rank)
+            !!marks&.dig(name, rank)
+          end
+
+          # Whether a document carries xsi:nil="true" below the root's
+          # own children. A nested model hydrated from walk values alone
+          # has no source node to read the mark from, so such a
+          # document rides the interpretive lane; only a document that
+          # declares the instance namespace pays the scan. Both plan
+          # entry points (from_xml, PlanWalk) consult it.
+          def xsi_nil_below_root?(root)
+            return false unless root.namespace_definitions
+              .any? { |ns| ns.href == XSI_URI }
+
+            root.xpath("*//@xsi:nil").any? { |attr| attr.value == "true" }
+          end
+          public :xsi_nil_below_root?
 
           # Wire-name strings are plan-frozen; materializing them per
           # hydration allocated two or three strings per attribute row
@@ -292,7 +401,7 @@ module Lutaml
           # parent/root links once the parent exists; delegate values
           # wait for the instance (their target object must exist).
           def children_kwargs(_model_class, plan, value, buckets = nil,
-                              register = nil, intern = {})
+                              register = nil, intern = {}, node: nil)
             register ||= Lutaml::Model::Config.default_register
             grouped, tagged, run_children = group_children(value,
                                                            plan[:row_tags])
@@ -300,6 +409,9 @@ module Lutaml
             kwargs = {}
             children = []
             delegates = []
+            # xsi:nil marks of the source node's children — read on the
+            # first empty capture that needs them (see xsi_nil_marks).
+            marks = nil
             # Lazy: models without multi-spelling rows never touch it, and
             # the block-backed Hash is a fresh object per hydrated row.
             spellings = nil
@@ -324,27 +436,47 @@ module Lutaml
                 # Raw passthrough: the model constructor is the single
                 # cast authority — pre-casting here doubled every cast.
                 # Class transforms still apply before assignment.
-                if tag && (vals = tagged[tag]) && vals.size > 1
+                explicit_nil = false
+                captures = tag ? tagged[tag] : grouped[name]
+                if captures && captures.size > 1
                   # Interpretive parity: several captures into a
-                  # non-collection attribute arrive as the full array.
-                  v = vals.map(&:string_value)
-                  if v.include?(nil)
-                    v = v.map { |item| item.nil? ? mapped_empty_value(rule) : item }
-                    v.reject! { |item| item == :skip }
+                  # non-collection attribute arrive as the full array —
+                  # the over-count reaches `.validate` (Issue #185).
+                  v = []
+                  captures.each_with_index do |val, rank|
+                    raw = val.string_value
+                    if raw.nil? || raw == ""
+                      marks ||= xsi_nil_marks(node)
+                      bound = empty_capture_value(rule, attr,
+                                                  marked?(marks, name, rank))
+                      v << bound unless bound == :skip
+                    else
+                      v << xml_hooked_cast(attr, raw, register)
+                    end
                   end
                 else
-                  first = if tag
-                            tagged[tag]&.first
-                          else
-                            grouped.dig(name, 0)
-                          end
+                  first = captures&.first
                   v = first&.string_value
-                  v = mapped_empty_value(rule) if v.nil? && first
+                  if first && (v.nil? || v == "")
+                    marks ||= xsi_nil_marks(node)
+                    explicit_nil = marked?(marks, name, 0)
+                    v = empty_capture_value(rule, attr, explicit_nil)
+                  elsif captures.nil? || captures.empty?
+                    # No capture at all: the attribute's omitted state
+                    # binds through the value_map :omitted key (the
+                    # interpretive apply_value_map on the uninitialized
+                    # sentinel) — nil, the typed empty, or nothing.
+                    v = mapped_omitted_value(rule, attr)
+                  end
                 end
-                unless v.nil? || v == :skip
-                  v = rule.transform_value(attr, v, :from, :xml) if rule.transform.is_a?(Class)
-                  assign(kwargs, delegates, delegate, rule, attr, v)
-                end
+                # A bound nil is a state of its own (the nil-marked
+                # capture): it is assigned, not left to the default.
+                next if v == :skip
+                next if v.nil? && !explicit_nil
+
+                v = import_transformed(rule, attr,
+                                       xml_hooked_cast(attr, v, register))
+                assign(kwargs, delegates, delegate, rule, attr, v)
               when :wildcard_any
                 # interpreted post-instance (interpret_deferred)
               when :content
@@ -391,7 +523,8 @@ module Lutaml
                 next if elements.empty?
 
                 results = elements.map do |element|
-                  attr.cast(element, :xml, register)
+                  attr.cast(element, :xml, register,
+                            **deferred_cast_options(rule))
                 end
                 unless results.empty?
                   children.concat(results)
@@ -402,10 +535,10 @@ module Lutaml
                 values = grouped[name].to_a.map do |item|
                   item&.string_value
                 end
-                values = mapped_capture_values(values, rule)
-                if rule.transform.is_a?(Class)
-                  values = values.map { |v| rule.transform_value(attr, v, :from, :xml) }
-                end
+                values = capture_collection_values(values, rule, attr, name,
+                                                   node)
+                values = values.map { |item| xml_hooked_cast(attr, item, register) }
+                values = import_transformed(rule, attr, values)
                 unless values.empty?
                   assign(kwargs, delegates, delegate, rule, attr, values)
                 end
@@ -415,8 +548,15 @@ module Lutaml
                          else
                            native_collection(value, name)
                          end
-                values = mapped_capture_values(values, rule) unless values.nil?
                 unless values.nil?
+                  values = capture_collection_values(values, rule, attr, name,
+                                                     node)
+                end
+                unless values.nil?
+                  values = values.map do |item|
+                    xml_hooked_cast(attr, item, register)
+                  end
+                  values = import_transformed(rule, attr, values)
                   assign(kwargs, delegates, delegate, rule, attr, values)
                 end
               when :spelling
@@ -537,8 +677,7 @@ module Lutaml
 
                 results = deferred_elements(value, wire_name, buckets).map do |element|
                   attr.cast(element, :xml, register,
-                            lutaml_parent: instance,
-                            lutaml_root: instance.lutaml_root || instance)
+                            **deferred_cast_options(rule, instance))
                 end
                 next if results.empty?
 
@@ -580,9 +719,7 @@ module Lutaml
               when :polymorphic
                 results = deferred_elements(value, wire_name, buckets).map do |element|
                   attr.cast(element, :xml, register,
-                            polymorphic: rule.polymorphic,
-                            lutaml_parent: instance,
-                            lutaml_root: instance.lutaml_root || instance)
+                            **deferred_cast_options(rule, instance))
                 end
                 next if results.empty?
 
@@ -590,6 +727,20 @@ module Lutaml
                                      attr.collection? ? results : results.first)
               end
             end
+          end
+
+          # The interpretive cast options for a deferred subtree
+          # (value_for_rule's base options): the parent links, and the
+          # rule's polymorphic resolution — a child plan that could not
+          # compile must not drop it (the subclass identity).
+          def deferred_cast_options(rule, instance = nil)
+            options = {}
+            if instance
+              options[:lutaml_parent] = instance
+              options[:lutaml_root] = instance.lutaml_root || instance
+            end
+            options[:polymorphic] = rule.polymorphic if rule.polymorphic
+            options
           end
 
           # Wrapper elements for deferred rows: the ORIGINAL source
@@ -633,14 +784,16 @@ module Lutaml
             @bridge_context ||= Moxml::Context.new(:leptris)
           end
 
-          def route_delegates(delegates, instance)
-            delegates.each do |rule, delegate_attr, attr, v|
-              target = instance.public_send(rule.delegate)
+          # Rows carry the delegate NAME (the interpretive
+          # MappingRule#deserialize contract: the target attribute's
+          # type instantiates an absent target).
+          def route_delegates(delegates, instance, register)
+            attributes = instance.class.attributes(register)
+            delegates.each do |_rule, delegate, attr, v|
+              target = instance.public_send(delegate)
               unless target
-                # the interpretive path instantiates absent delegate
-                # targets; mirror it
-                target = delegate_attr.type(register).new
-                instance.public_send(:"#{rule.delegate}=", target)
+                target = attributes[delegate].type(register).new
+                instance.public_send(:"#{delegate}=", target)
               end
               target.public_send(:"#{attr.name}=", v)
             end

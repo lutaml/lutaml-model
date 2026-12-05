@@ -76,6 +76,16 @@ shapes) and shapes with custom semantics (custom methods,
 polymorphism, unions, ordered children) hydrate through the
 interpretive pipeline or a per-subtree fragment of it, unchanged.
 
+The plan lanes follow the interpretive writer's namespace and
+missing-value contracts. Locally declared elements of a namespace
+whose `elementFormDefault` is not set are in no namespace: under a
+default-namespace root they opt out with `xmlns=""`; an explicitly
+`unqualified` form keeps the default-namespace root and bare locals;
+`render_nil` / `render_empty` policies render their `xsi:nil` or blank
+element exactly as the standard pipeline does. One shape stays
+interpretive: an `xsi:nil` mark on a nested element (below the root's
+own children), which the engine walk does not surface.
+
 Version floor note: leptris 1.9.320+ retains child-row namespace
 URIs engine-side and matches plain attribute rows against
 namespace-qualified wire spellings. On older engines, models whose

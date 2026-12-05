@@ -30,7 +30,11 @@ module Lutaml
             yield(@builder) if block
           end
 
-          # Generate the schema XML string
+          # Generate the schema XML string in the Nokogiri wrapper's byte
+          # shape: leptris indents only when indent_text rides along with
+          # indent, and the moxml backends expand empty elements (<x></x>)
+          # unless told otherwise. Generated schemas are artifacts consumers
+          # diff and commit, so the spelling must not follow the engine.
           # @param options [Hash] formatting options
           # @option options [Boolean] :pretty Pretty print with indentation
           # @option options [Integer] :indent Number of spaces (default: 2)
@@ -39,9 +43,9 @@ module Lutaml
             doc = @builder.document
             if options[:pretty]
               indent = options[:indent] || 2
-              doc.to_xml(indent: indent)
+              doc.to_xml(indent: indent, indent_text: " ", expand_empty: false)
             else
-              doc.to_xml
+              doc.to_xml(expand_empty: false)
             end
           end
         end

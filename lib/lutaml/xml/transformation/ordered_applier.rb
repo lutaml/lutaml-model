@@ -188,19 +188,20 @@ model_class, register_id)
           end
         end
 
-        private
-
-        # Whether an element_order entry is something the ordered path can
-        # interpret. element_order is a plain public accessor, so arrays
-        # holding foreign objects (Integers, strings, ...) exist in the
-        # wild. Anything without #type cannot be matched to a rule or
-        # emitted, and must be skipped rather than crash serialization.
+        # Whether an element_order entry is something the ordered path
+        # can interpret. element_order is a plain public accessor, so
+        # arrays holding foreign objects (Integers, strings, ...) exist
+        # in the wild. Anything without #type cannot be matched to a
+        # rule or emitted, and must be skipped rather than crash
+        # serialization. Shared with the plan lanes' order walks.
         #
         # @param object [Object] An entry from element_order
         # @return [Boolean] true when the entry is a usable order entry
         def order_entry?(object)
           object.respond_to?(:type)
         end
+
+        private
 
         # Match by name AND namespace when object has a namespace URI.
         # Falls back to name-only match for backward compatibility.
