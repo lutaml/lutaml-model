@@ -84,16 +84,20 @@ RSpec.describe "LML review round-4 probe fixes (encoding, float enums, bundle in
   end
 
   describe "Bundle construction" do
+    # The sets are large enough that a build takes tens of milliseconds: at
+    # 1000/4000 models the builds took 5-25 ms, and a shared runner could
+    # report a 14x ratio for the same linear code (lutaml-model#1328). CPU
+    # time and the best of three keep scheduler noise out of the ratio.
     it "scales linearly with the number of models" do
       build = lambda do |count|
         models = (0...count).to_h { |i| ["R5M#{i}@default", minimal_model("R5M#{i}")] }
-        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
         lml::Bundle.new(roots: [], models: models)
-        Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+        Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started
       end
-      build.call(500)
-      small = [build.call(1000), build.call(1000)].min
-      large = [build.call(4000), build.call(4000)].min
+      build.call(2_000)
+      small = Array.new(3) { build.call(10_000) }.min
+      large = Array.new(3) { build.call(40_000) }.min
 
       expect(large / small).to be < 12
     end
