@@ -48,11 +48,12 @@ module Lutaml
             # duplicate name/URI strings inside the summaries. One
             # shared table per parse collapses them to distinct strings.
             intern ||= {}
-            buckets = if node && plan[:needs_nodes]
+            buckets = if node && plan[:needs_nodes] && plan[:needs_buckets]
                         element_buckets(node, plan[:contested_names])
                       end
             attr_kwargs = attributes_kwargs(plan, value, node, register)
-            child_kwargs, children, delegates, run_children =
+            child_kwargs, children, delegates, run_children,
+              element_children =
               children_kwargs(model_class, plan, value, buckets, register,
                               intern, node: node)
             # A collection absent from the document keeps the
@@ -100,7 +101,8 @@ module Lutaml
               child.lutaml_root ||= instance.lutaml_root || instance
             end
             interpret_deferred(model_class, plan, value, instance, node,
-                               buckets, run_children)
+                               buckets, run_children,
+                               element_children: element_children)
             route_delegates(delegates, instance, register)
             CollectionConsolidation.call(instance, register)
             instance
@@ -614,7 +616,10 @@ module Lutaml
                        attr.collection? ? values : values.first)
               end
             end
-            [kwargs, children, delegates, run_children]
+            # grouped holds the captured element rows: non-empty means
+            # the source element has element children (the content
+            # shape below reads it).
+            [kwargs, children, delegates, run_children, !grouped.empty?]
           end
 
           # Deferred islands: raw subtrees become wrapper elements via a
@@ -625,7 +630,8 @@ module Lutaml
           # node (no fragment parse — the reparse dominated deferred
           # hydration). Ordered children only land here without a node.
           def interpret_deferred(model_class, plan, value, instance, node = nil,
-                                 buckets = nil, run_children = nil)
+                                 buckets = nil, run_children = nil,
+                                 element_children: false)
             # Array#each + top counter: no per-node enumerator (see
             # children_kwargs).
             rows = plan[:rows]
@@ -661,7 +667,8 @@ module Lutaml
                 # non-text children (validate flags a singular target
                 # holding them), the joined text otherwise.
                 instance.public_send(:"#{attr.name}=",
-                                     content_text(node, runs))
+                                     content_text(node, runs,
+                                                  element_children))
               when :raw
                 raws = raw_strings(value, wire_name)
                 next if raws.empty?
@@ -839,19 +846,18 @@ module Lutaml
           end
 
           # The interpretive XmlElement#text shape for a singular
-          # content attribute: the text runs when the source element
-          # has non-text children (mixed content), the joined text
-          # otherwise. Without a source node (direct hydrator use) the
-          # runs join.
-          def content_text(node, runs)
-            content_element_children?(node) ? runs : runs.join
-          end
+          # content attribute: the text runs when the source element has
+          # non-text children (mixed content), the joined text otherwise.
+          # Mapped element children show in the walk's own capture; an
+          # unmapped one only on the source node, consulted when the
+          # hydration already holds it (the buckets chain is not kept
+          # for this — 85 singular content attributes ride every NISO
+          # JATS paragraph).
+          def content_text(node, runs, element_children)
+            return runs if element_children
+            return runs.join unless node
 
-          def content_element_children?(node)
-            return false unless node
-
-            node.element_children.any? ||
-              node.children.any? { |child| child.comment? || child.cdata? }
+            node.first_element_child.nil? ? runs.join : runs
           end
 
           # Native collection rows echo their producing row's name
