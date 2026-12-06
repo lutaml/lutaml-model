@@ -63,8 +63,25 @@ module Lutaml
           #   :lazy is honored as :eager — the lazy variant pins the
           #   raw engine DOM, the retention the eager default exists
           #   to avoid)
+          # parent_prefix: the enclosing instance's recorded source prefix
+          #   (nil for the root) — a nested instance records its own only
+          #   under a parent that recorded none, the interpretive reader's
+          #   rule
           def hydrate(model_class, plan, value, parent: nil, node: nil,
-                      register: nil, declaration_plan_mode: :eager, intern: nil)
+                      register: nil, declaration_plan_mode: :eager, intern: nil,
+                      parent_prefix: nil)
+            # Prefix fidelity (the interpretive transform records it from
+            # the source element): prefixed sources keep their prefixes
+            # through the serialize lane's format preservation — on the
+            # root, and on a nested instance whose parent recorded none
+            # (the interpretive reader's rule; a nested island spelled
+            # `<p:leaf>` under a default-namespace root re-emits with its
+            # prefix, #1342).
+            source_prefix = if node.respond_to?(:prefix) then node.prefix end
+            own_prefix = if parent_prefix.to_s.empty? && source_prefix &&
+                !source_prefix.empty?
+                           source_prefix
+                         end
             # The child model's declared lutaml_default_register takes
             # precedence over the ambient register — the same
             # resolve_for_child contract the interpretive path applies.
@@ -87,7 +104,7 @@ module Lutaml
             child_kwargs, children, delegates, run_children,
               element_children =
               children_kwargs(model_class, plan, value, buckets, register,
-                              intern, node: node)
+                              intern, node: node, parent_prefix: own_prefix)
             # A collection absent from the document keeps the
             # deserialization seed's lazy sentinel and its default mark
             # — the interpretive parse's state. The reader materializes
@@ -100,14 +117,7 @@ module Lutaml
             instance = model_class.instantiate(attr_kwargs, register)
             instance.lutaml_parent = parent if parent
             instance.lutaml_root ||= parent&.lutaml_root || parent
-            # Root prefix fidelity (the interpretive transform records
-            # it from the source element): prefixed sources keep their
-            # prefixes through the serialize lane's format
-            # preservation.
-            if parent.nil? && node.respond_to?(:prefix) && node.prefix &&
-                !node.prefix.empty?
-              instance.xml_namespace_prefix = node.prefix
-            end
+            instance.xml_namespace_prefix = own_prefix if own_prefix
             # #909: order summaries are per-instance pinned records —
             # read-only consumers skip them via the config. Ordered and
             # sequence models record them: the ordered walk replays
@@ -439,7 +449,8 @@ module Lutaml
           # parent/root links once the parent exists; delegate values
           # wait for the instance (their target object must exist).
           def children_kwargs(_model_class, plan, value, buckets = nil,
-                              register = nil, intern = {}, node: nil)
+                              register = nil, intern = {}, node: nil,
+                              parent_prefix: nil)
             register ||= Lutaml::Model::Config.default_register
             grouped, tagged, run_children = group_children(value,
                                                            plan[:row_tags])
@@ -540,7 +551,8 @@ module Lutaml
                   items = (selected || []).map do |n|
                     call(child_type, child_plan,
                          child_plan[:descriptor].walk(n), node: n,
-                                                          register: child_register, intern: intern)
+                                                          register: child_register, intern: intern,
+                                                          parent_prefix: parent_prefix)
                   end
                   unless items.empty?
                     children.concat(items)
@@ -610,7 +622,8 @@ module Lutaml
                   items = selected.map do |n|
                     call(child_type, child_plan,
                          child_plan[:descriptor].walk(n), node: n,
-                                                          register: child_register, intern: intern)
+                                                          register: child_register, intern: intern,
+                                                          parent_prefix: parent_prefix)
                   end
                 else
                   values = grouped.fetch(name, [])
@@ -625,7 +638,8 @@ module Lutaml
                   while pos < count
                     items[pos] = call(child_type, child_plan, values[pos],
                                       node: cursor && cursor[pos],
-                                      register: child_register, intern: intern)
+                                      register: child_register, intern: intern,
+                                      parent_prefix: parent_prefix)
                     pos += 1
                   end
                 end

@@ -350,6 +350,7 @@ module Lutaml
                 # refuse here: the doc takes the DOM lane.
                 child_plan = PlanCompiler.compile(item.class, register)
                 return false unless child_plan
+                return false if blank_opt_out_unspellable?(child_plan, item)
                 return false unless subtree_gate_ok?(child_plan, item,
                                                      register)
               end
@@ -377,6 +378,26 @@ module Lutaml
             end
             child_type.is_a?(Class) &&
               !PlanCompiler.compile(child_type, register).nil?
+          end
+
+          # A nested island in default-namespace form (an EXACT tree ns
+          # without a prefix) over an item that recorded no prefix carries
+          # :blank rows — its local elements, in no namespace — that must
+          # opt out with xmlns="" (the island's own declaration would
+          # put them in its namespace). The ops spelling has no opt-out:
+          # ns_emittable? refuses the shape on the root, the DOM lane
+          # mints it for the island (a MathML island under a
+          # namespace-less root, #1342's family).
+          def blank_opt_out_unspellable?(child_plan, item)
+            return false if item.is_a?(::Lutaml::Model::Serialize) &&
+              prefixed_source?(item)
+
+            ns = child_plan.dig(:tree, :ns)
+            return false unless ns.is_a?(::Hash) && ns[:prefix].to_s.empty?
+
+            (child_plan.dig(:tree, :children) || []).any? do |r|
+              r[:ns] == :blank
+            end
           end
 
           # Namespace-emittability for ORDERED trees: content and
