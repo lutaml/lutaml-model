@@ -44,7 +44,7 @@ module Lutaml
         valid_value?(value) &&
           valid_collection?(value, attribute) &&
           valid_pattern?(value, resolved_type) &&
-          validate_polymorphic!(value, resolved_type) &&
+          validate_polymorphic!(value, resolved_type, register) &&
           execute_validations!(value)
       end
 
@@ -139,14 +139,18 @@ module Lutaml
         valid_collection_count?(value)
       end
 
-      # Validate polymorphic type
+      # Validate polymorphic type — the attribute's own predicate, so the
+      # explicit validation and the assignment-time check apply one
+      # contract (listed names resolve, the declared base is admitted,
+      # #1308).
       #
       # @param value [Object] The value to check
       # @param resolved_type [Class] The resolved type
+      # @param register [Symbol, Register, nil] The register names resolve in
       # @return [true] if validation passes
       # @raise [PolymorphicError] if polymorphic type is invalid
-      def validate_polymorphic!(value, resolved_type)
-        return true if validate_polymorphic(value, resolved_type)
+      def validate_polymorphic!(value, resolved_type, register = nil)
+        return true if attribute.validate_polymorphic(value, resolved_type, register)
 
         raise Lutaml::Model::PolymorphicError.new(value, attribute.options,
                                                   resolved_type)
@@ -178,41 +182,6 @@ module Lutaml
         return true unless attribute.options[:values]
 
         attribute.options[:values].include?(value)
-      end
-
-      # Validate polymorphic type (non-raising version)
-      #
-      # @param value [Object] The value to check
-      # @param resolved_type [Class] The resolved type
-      # @return [Boolean] true if valid polymorphic type
-      def validate_polymorphic(value, resolved_type)
-        if value.is_a?(Array)
-          return value.all? do |v|
-            validate_polymorphic(v, resolved_type)
-          end
-        end
-        return true unless attribute.options[:polymorphic]
-
-        valid_polymorphic_type?(value, resolved_type)
-      end
-
-      # Check if value is a valid polymorphic type
-      #
-      # @param value [Object] The value to check
-      # @param resolved_type [Class] The resolved type
-      # @return [Boolean] true if valid
-      def valid_polymorphic_type?(value, resolved_type)
-        return value.is_a?(resolved_type) unless has_polymorphic_list?
-
-        attribute.options[:polymorphic].include?(value.class) &&
-          value.is_a?(resolved_type)
-      end
-
-      # Check if polymorphic list is defined
-      #
-      # @return [Boolean] true if polymorphic list exists
-      def has_polymorphic_list?
-        attribute.options[:polymorphic]&.is_a?(Array)
       end
 
       # Validate collection count within range

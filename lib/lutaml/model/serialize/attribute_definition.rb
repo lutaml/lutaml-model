@@ -659,6 +659,7 @@ module Lutaml
           end
 
           attr = Attribute.new(name, type, options)
+          attr.declared_in = self
           lutaml_cow_fork!(:attributes)
           @attributes[name] = attr
           @merged_attributes_cache = nil

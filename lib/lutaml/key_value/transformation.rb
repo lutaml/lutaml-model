@@ -1095,11 +1095,11 @@ child_mappings, options)
         end
       end
 
-      # The attribute's polymorphic list, read off the declaring
-      # class (the compiled rule carries the type, not the
-      # attribute).
+      # The attribute's polymorphic list — its names resolved — read
+      # off the declaring class (the compiled rule carries the type, not
+      # the attribute).
       def polymorphic_list_for(rule)
-        polymorphic_attribute_for(rule)&.options&.[](:polymorphic)
+        polymorphic_attribute_for(rule)&.polymorphic_members(register_id)
       end
 
       # Whether the attribute's list admits this Array of members on a
@@ -1107,7 +1107,7 @@ child_mappings, options)
       # scalar lane, model instances the nested one (#1292).
       def polymorphic_member_array?(rule, value)
         !union_rule?(rule) && polymorphic_attribute_for(rule)
-          &.polymorphic_member_array?(value)
+          &.polymorphic_member_array?(value, register_id)
       end
 
       def polymorphic_attribute_for(rule)

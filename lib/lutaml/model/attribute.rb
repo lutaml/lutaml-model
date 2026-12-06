@@ -4,6 +4,9 @@ module Lutaml
   module Model
     class Attribute
       attr_reader :name, :options
+      # The class whose `attribute` call declared this attribute: the
+      # namespace a leaf type name resolves under (#1308).
+      attr_accessor :declared_in
 
       # Format scalars a mapped-model attribute may be handed in the
       # key-value lanes (#978). Adapter element nodes and other object
@@ -232,6 +235,38 @@ module Lutaml
         @resolver ||= GlobalContext.resolver
       end
 
+      # A type NAME resolves to its class: through the registries, as a
+      # String attribute type does (substitution-aware, register first),
+      # then — for a leaf name the registries do not know — under the
+      # declaring class's namespace: `"MacosImportSource"` written inside
+      # `Fontist::Formula` is `Fontist::MacosImportSource`, the lazy
+      # spelling of a class in the same namespace (#1308). The namespace
+      # lookup materializes the constant, so it never runs under
+      # `materialize: false` (definition-time validation).
+      def resolve_type_name(name, context, materialize: true)
+        resolver.resolve(name, context, materialize: materialize)
+      rescue UnknownTypeError
+        fallback = type_name_in_namespace(name) if materialize
+        raise if fallback.nil?
+
+        fallback
+      end
+
+      # The constant a leaf name denotes under the declaring class's
+      # namespace, nil when the attribute has no declaring class, the name
+      # is qualified, or nothing of that name is there.
+      def type_name_in_namespace(name)
+        return unless name.is_a?(String) && !name.include?("::")
+        return unless declared_in.is_a?(Class) && declared_in.name
+
+        namespace = declared_in.name.split("::")[0..-2]
+        return if namespace.empty?
+
+        Object.const_get("#{namespace.join('::')}::#{name}")
+      rescue NameError
+        nil
+      end
+
       # The value-shaping policy for this attribute. Constructed lazily so
       # the collection/union/ref flags are settled; memoized because they
       # are fixed after definition.
@@ -252,7 +287,7 @@ module Lutaml
         return if unresolved_type.nil?
 
         context = normalize_context(context_or_register)
-        resolver.resolve(unresolved_type, context, materialize: false)
+        resolve_type_name(unresolved_type, context, materialize: false)
       end
 
       def type(context_or_register = nil)
@@ -262,7 +297,7 @@ module Lutaml
         if context_or_register.nil? || context_or_register == :default
           return @cached_type_default ||= begin
             context = normalize_context(context_or_register)
-            resolver.resolve(unresolved_type, context)
+            resolve_type_name(unresolved_type, context)
           end
         end
 
@@ -293,9 +328,9 @@ module Lutaml
           context = GlobalContext.context(register_id)
           # An unregistered id falls back to the (thread-local) default
           # context — do not pin that answer in the shared cache.
-          return resolver.resolve(unresolved_type, context || GlobalContext.default_context) unless context
+          return resolve_type_name(unresolved_type, context || GlobalContext.default_context) unless context
 
-          resolved = resolver.resolve(unresolved_type, context)
+          resolved = resolve_type_name(unresolved_type, context)
           cache[register_id] = resolved
           resolved
         elsif context_or_register.is_a?(Lutaml::Model::TypeContext)
@@ -307,13 +342,13 @@ module Lutaml
           cached = @type_cache[cache_key]
           return cached if cached
 
-          resolved = resolver.resolve(unresolved_type, context_or_register)
+          resolved = resolve_type_name(unresolved_type, context_or_register)
           @type_cache[cache_key] = resolved
           resolved
         else
           @cached_type_default ||= begin
             context = normalize_context(context_or_register)
-            resolver.resolve(unresolved_type, context)
+            resolve_type_name(unresolved_type, context)
           end
         end
       end
@@ -727,12 +762,56 @@ module Lutaml
         type == Lutaml::Model::Type::Hash
       end
 
+      # The attribute's polymorphic list with its type names resolved:
+      # the lazy spelling a String attribute type takes, resolved at first
+      # use rather than at declaration (the class may legitimately not be
+      # loaded yet — fontist lists its import sources by name), memoized
+      # per register. A name the registries and the declaring namespace do
+      # not know stays a String: it matches nothing, as an entry that can
+      # never resolve does (#1308).
+      def polymorphic_members(register = nil)
+        list = options[:polymorphic]
+        return list unless has_polymorphic_list? && list.any?(String)
+
+        key = if register.nil? || register == :default
+                :default
+              else
+                register.is_a?(Lutaml::Model::Register) ? register.id : register
+              end
+        cache = (@polymorphic_members ||= {})
+        generation = GlobalContext.context_generation
+        if @polymorphic_members_generation != generation
+          cache.clear
+          @polymorphic_members_generation = generation
+        end
+        cache[key] ||= list.map do |entry|
+          next entry unless entry.is_a?(String)
+
+          begin
+            resolve_type_name(entry, normalize_context(register))
+          rescue UnknownTypeError
+            entry
+          end
+        end
+      end
+
+      # The resolved list, strict — for the uses that need every entry to
+      # be a type (schema generation): raises UnknownTypeError for a name
+      # that does not resolve. `:array` rides along as declared.
+      def polymorphic_entries(register = nil)
+        polymorphic_members(register).map do |entry|
+          next entry unless entry.is_a?(String)
+
+          resolve_type_name(entry, normalize_context(register))
+        end
+      end
+
       # Whether the attribute's polymorphic list admits this value as a
       # listed scalar member: a Type::Value member is a scalar shape (and
       # admits arrays of scalars; the :array symbol admits arrays too).
       # A list of model classes only does not admit scalars (#1292).
-      def polymorphic_scalar_member?(value)
-        list = @options[:polymorphic]
+      def polymorphic_scalar_member?(value, register = nil)
+        list = polymorphic_members(register)
         return false unless list.is_a?(::Array)
 
         scalar_member = list.any? do |member|
@@ -749,18 +828,18 @@ module Lutaml
       # Whether the list admits this Array on a singular attribute: a list
       # with a scalar member admits an Array of members — scalars and model
       # instances alike — each item taking its own lane (#1292).
-      def polymorphic_member_array?(value)
+      def polymorphic_member_array?(value, register = nil)
         value.is_a?(Array) && value.none?(Hash) &&
           has_polymorphic_list? &&
-          options[:polymorphic].any? { |member| member.is_a?(Class) && member < Type::Value }
+          polymorphic_members(register).any? { |member| member.is_a?(Class) && member < Type::Value }
       end
 
       # The listed member type that owns this value: the first Value
       # member whose cast preserves the value's class, falling back to
       # the first Value member. The probe only runs on the rare
       # polymorphic-scalar path.
-      def polymorphic_member_type_for(value)
-        members = @options[:polymorphic].select do |member|
+      def polymorphic_member_type_for(value, register = nil)
+        members = polymorphic_members(register).select do |member|
           member.is_a?(Class) && member < Type::Value
         end
         members.find { |member| member.cast(value).class == value.class } ||
@@ -996,7 +1075,7 @@ instance_object = nil)
         valid_collection!(value, instance_object&.class) &&
           valid_value!(value) &&
           valid_pattern!(value, resolved_type) &&
-          validate_polymorphic!(value, resolved_type) &&
+          validate_polymorphic!(value, resolved_type, register) &&
           execute_validations!(value)
 
         validate_restriction_values!(value, resolved_type)
@@ -1016,19 +1095,19 @@ instance_object = nil)
         raise Lutaml::Model::ValidationFailedError.new(errors)
       end
 
-      def validate_polymorphic(value, resolved_type)
+      def validate_polymorphic(value, resolved_type, register = nil)
         if value.is_a?(Array)
           return value.all? do |v|
-            validate_polymorphic!(v, resolved_type)
+            validate_polymorphic!(v, resolved_type, register)
           end
         end
         return true unless options[:polymorphic]
 
-        valid_polymorphic_type?(value)
+        valid_polymorphic_type?(value, resolved_type, register)
       end
 
-      def validate_polymorphic!(value, resolved_type)
-        return true if validate_polymorphic(value, resolved_type)
+      def validate_polymorphic!(value, resolved_type, register = nil)
+        return true if validate_polymorphic(value, resolved_type, register)
 
         raise Lutaml::Model::PolymorphicError.new(value, options, resolved_type)
       end
@@ -1213,7 +1292,7 @@ instance_object = nil)
           return resolved_type.cast(value)
         end
 
-        klass = resolve_polymorphic_class(resolved_type, value, options)
+        klass = resolve_polymorphic_class(resolved_type, value, options, register)
         # A scalar handed to a mapped-model attribute crashed
         # apply_mappings with an internal NoMethodError (key? on
         # String, #978). A type declaring its own .cast owns scalar
@@ -1238,8 +1317,8 @@ instance_object = nil)
         # accepts a listed scalar verbatim: the member type owns the
         # value, so the content-coercion contract below does not apply
         # (#1292 - the declaration explicitly allows the scalar).
-        if serializable_type?(register) && polymorphic_scalar_member?(value)
-          return Type.lookup(polymorphic_member_type_for(value)).cast(value)
+        if serializable_type?(register) && polymorphic_scalar_member?(value, register)
+          return Type.lookup(polymorphic_member_type_for(value, register)).cast(value)
         end
 
         # The 0.8.x scalar-coercion contract (#1228): a plain string for
@@ -1507,12 +1586,23 @@ instance_object = nil)
         )
       end
 
-      def resolve_polymorphic_class(type, value, options)
+      def resolve_polymorphic_class(type, value, options, register = nil)
         return type unless polymorphic_map_defined?(options, value)
 
         val = value[options[:polymorphic][:attribute]]
-        klass_name = options[:polymorphic][:class_map][val]
-        Object.const_get(klass_name)
+        resolve_class_name(options[:polymorphic][:class_map][val], register)
+      end
+
+      # A class-map name resolves through the registries and the declaring
+      # class's namespace — the attribute-level list's resolution, so the
+      # two spellings of one name agree (#1308) — then the constant path
+      # the class map always took.
+      def resolve_class_name(name, register = nil)
+        return name if name.is_a?(Class)
+
+        resolve_type_name(name, normalize_context(register))
+      rescue UnknownTypeError
+        Object.const_get(name)
       end
 
       def polymorphic_map_defined?(polymorphic_options, value)
@@ -1707,23 +1797,25 @@ instance_object = nil)
       # Validation agrees with the serializer. A listed scalar member admits
       # scalars and arrays of them (polymorphic_scalar_member?) and, since
       # the nested lane takes any model instance under the declared base,
-      # model instances too; a list of model classes only restricts them to
-      # the listed classes. The old predicate compared entries to
-      # value.class (Type::String is never a String) and then demanded the
-      # declared base type, so every admitted value failed here.
-      def valid_polymorphic_type?(value)
-        return value.is_a?(type) unless has_polymorphic_list?
+      # model instances too; a list of model classes only restricts model
+      # instances to the listed classes (names resolved,
+      # polymorphic_members) — except an instance of the declared base
+      # itself, which is what hydration produces where no class map
+      # dispatches, and is admitted (#1308). The old predicate compared
+      # entries to value.class (Type::String is never a String) and then
+      # demanded the declared base type, so every admitted value failed
+      # here.
+      def valid_polymorphic_type?(value, resolved_type = nil, register = nil)
+        return value.is_a?(type(register)) unless has_polymorphic_list?
 
-        # A list of String names alone restricts nothing beyond the
-        # declared base: the names are never resolved (#1306).
-        return value.is_a?(type) if polymorphic_names_only?
-
-        return true if polymorphic_scalar_member?(value)
+        return true if polymorphic_scalar_member?(value, register)
         return false unless value.is_a?(Serialize)
 
-        list = options[:polymorphic]
-        list.any? { |member| member.is_a?(Class) && member < Type::Value } ||
-          list.any? { |entry| entry.is_a?(Class) && value.is_a?(entry) }
+        members = polymorphic_members(register)
+        return true if members.any? { |member| member.is_a?(Class) && member < Type::Value }
+        return true if value.instance_of?(resolved_type || type(register))
+
+        members.any? { |entry| entry.is_a?(Class) && value.is_a?(entry) }
       end
 
       # Definition-time contract for the polymorphic list: an entry that can
@@ -1731,7 +1823,7 @@ instance_object = nil)
       # declaration instead of surfacing at serialization (#1292). A String
       # is the lazy type-name form a String attribute type takes; its class
       # may not be loaded at declaration time, so it is accepted here and
-      # the list never resolves it (#1306).
+      # resolved at first use (polymorphic_members, #1308).
       def validate_polymorphic_entries!(entries)
         return unless entries.is_a?(Array)
 
@@ -1746,11 +1838,6 @@ instance_object = nil)
 
       def has_polymorphic_list?
         options[:polymorphic]&.is_a?(Array)
-      end
-
-      def polymorphic_names_only?
-        list = options[:polymorphic]
-        list.any?(String) && list.none?(Class)
       end
     end
   end
