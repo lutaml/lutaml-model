@@ -74,7 +74,7 @@ module Lutaml
           end
 
           def polymorphic_schema(attr)
-            ref_schemas = attr.options[:polymorphic].map do |type|
+            ref_schemas = attr.polymorphic_entries.map do |type|
               Ref.new(type).to_schema
             end
 

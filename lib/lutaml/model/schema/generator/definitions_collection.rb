@@ -59,7 +59,7 @@ module Lutaml
             def process_polymorphic_types(collection, attribute, seen = {})
               return unless attribute.options&.[](:polymorphic)
 
-              attribute.options[:polymorphic].each do |child|
+              attribute.polymorphic_entries.each do |child|
                 register_definition(collection, child, seen)
               end
             end

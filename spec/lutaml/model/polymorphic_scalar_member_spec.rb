@@ -113,9 +113,11 @@ RSpec.describe "polymorphic scalar members under a Serializable base" do
 
   # lutaml-model#1306: a String entry is the lazy type-name form, as for
   # a String attribute type (fontist 3.0.45 lists its import sources by
-  # name). The list never resolves names, so they restrict nothing
-  # beyond the declared base — the behavior before 0.8.199, which must
-  # stay: a working declaration may not start failing at require time.
+  # name), accepted at declaration: the class may not be loaded yet, and
+  # a working declaration may not start failing at require time. These
+  # models are anonymous and name classes nothing declares, so their
+  # names stay inert (#1308 resolves the ones a namespace or register
+  # knows — polymorphic_name_entries_spec.rb).
   describe "String entries" do
     let(:name_base_class) do
       Class.new(Lutaml::Model::Serializable) do
