@@ -82,6 +82,16 @@ end
 
 RSpec.describe Lutaml::Xml::Leptris::PlanHydrator, ".call" do
   describe "bridge context scope" do
+    # The plan hydrator runs only on the Leptris engine; earlier specs in
+    # the suite switch the configured XML adapter type.
+    around do |example|
+      saved = Lutaml::Model::Config.xml_adapter_type
+      Lutaml::Model::Config.xml_adapter_type = :leptris
+      example.run
+    ensure
+      Lutaml::Model::Config.xml_adapter_type = saved
+    end
+
     let(:xml) do
       <<~XML
         <b:Sources xmlns:b="http://schemas.openxmlformats.org/officeDocument/2006/bibliography">
