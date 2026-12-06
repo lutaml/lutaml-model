@@ -264,6 +264,7 @@ module Lutaml
 
           if xml_element.is_a?(Lutaml::Xml::DataModel::XmlElement) && xml_element.xsi_nil
             attributes["xsi:nil"] = "true"
+            declare_xsi_prefix(xml)
           end
 
           attributes.merge!(element_node.schema_location_attr) if element_node.schema_location_attr

@@ -146,8 +146,15 @@ module Lutaml
           end
         end
         root_and_parent_assignment(instance, options)
-        apply_xml_mapping(ParseSession.new(data, instance, options,
-                                           child_register))
+        parsed = apply_xml_mapping(ParseSession.new(data, instance, options,
+                                                    child_register))
+        # A parsed instance is pristine on every lane: the parse's own
+        # writer calls are not a mutation of the parsed state (the plan
+        # lanes' hydrator resets the same flag after construction).
+        if instance_is_serialize
+          instance.clear_mutated_after_parse!
+        end
+        parsed
       end
 
       # Build a DeclarationPlan from the parsed element tree's namespace declarations.

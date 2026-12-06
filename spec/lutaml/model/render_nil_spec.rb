@@ -132,8 +132,9 @@ RSpec.describe RenderNil do
   end
 
   it "serializes to XML with render_nil option" do
+    # xsi:nil spells the xsi prefix: the root declares it.
     expected_xml = <<~XML
-      <render_nil>
+      <render_nil xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
         <name xsi:nil="true"/>
         <glaze xsi:nil="true"/>
         <render_nil_nested/>

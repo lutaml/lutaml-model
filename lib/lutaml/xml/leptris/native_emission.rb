@@ -60,6 +60,11 @@ module Lutaml
           # A nil instance runs the static checks only.
           def compatible?(plan, instance = nil, register = nil)
             return false if plan.nil?
+            # Source declarations the ops layout cannot spell (an extra
+            # vocabulary the parsed root declared, a second prefix for a
+            # declared namespace): the DOM lane re-declares them.
+            return false if instance &&
+              PlanSerializer.stored_declarations_uncovered?(plan, instance)
             # A tracked element_order on an unordered plan (#977) is the
             # DOM lane's ordered walk; the flat ops layout emits mapping
             # order.

@@ -17,7 +17,8 @@ module Lutaml
           parse_encoding = encoding(xml, options)
           raw_xml = xml
           xml = normalize_xml_for_parse(xml)
-          parsed = parse_with_moxml(xml, parse_encoding)
+          parsed = parse_with_moxml(xml, parse_encoding,
+                                    strict: options[:strict])
           root_element = parsed.root
 
           raise_empty_document_error(parsed.parse_errors) if root_element.nil?
@@ -46,15 +47,19 @@ module Lutaml
                      replace: "?")
         end
 
-        def parse_with_moxml(xml, parse_encoding)
+        # strict: the engine raises on malformed input instead of
+        # recovering a best-effort tree (what a `from_xml(strict: true)`
+        # caller asks for; the leptris plan lane parses strictly anyway).
+        def parse_with_moxml(xml, parse_encoding, strict: nil)
           parse_error_class = parse_error_class_or_nil
+          moxml_options = { encoding: parse_encoding }
+          moxml_options[:strict] = true if strict
           unless parse_error_class
-            return moxml_adapter_class.parse(xml,
-                                             encoding: parse_encoding)
+            return moxml_adapter_class.parse(xml, **moxml_options)
           end
 
           begin
-            moxml_adapter_class.parse(xml, encoding: parse_encoding)
+            moxml_adapter_class.parse(xml, **moxml_options)
           rescue parse_error_class => e
             raise Lutaml::Model::InvalidFormatError.new(:xml, e.message)
           end
