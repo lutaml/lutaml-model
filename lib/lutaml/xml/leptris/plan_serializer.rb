@@ -45,14 +45,24 @@ module Lutaml
         # child out again inside an already opted-out subtree. What the
         # opt-out does change is scope: a child spelled in
         # default-namespace form inside it re-declares its namespace.
+        #
+        # `default` and `prefixes` are the bindings in scope for the
+        # element's own children (the root's declarations, then whatever
+        # a nested element declared on itself): a nested element in a
+        # namespace nothing in scope binds declares it where it appears
+        # (the interpretive writer's placement for a child whose
+        # namespace differs from its parent's), never on the root — only
+        # one default namespace can be declared per element (W3C).
         class BlankScope
-          attr_reader :root_default, :blank, :pretty
+          attr_reader :root_default, :blank, :pretty, :default, :prefixes
           attr_accessor :done
 
-          def initialize(root_default, blank, pretty)
+          def initialize(root_default, blank, pretty, default: nil, prefixes: {})
             @root_default = root_default
             @blank = blank
             @pretty = pretty
+            @default = default
+            @prefixes = prefixes
             @done = false
           end
         end
@@ -125,12 +135,10 @@ module Lutaml
             end
             built = if ordered_walk?(plan, instance)
                       build_ordered(root, instance, plan, doc, register, ns_ctx,
-                                    scope: BlankScope.new(ns_ctx.default_namespace,
-                                                          false, pretty))
+                                    scope: ns_ctx.root_scope(pretty))
                     else
                       build(root, instance, plan, doc, register, ns_ctx,
-                            scope: BlankScope.new(ns_ctx.default_namespace,
-                                                  false, pretty))
+                            scope: ns_ctx.root_scope(pretty))
                     end
             return nil unless built
 
@@ -156,6 +164,7 @@ module Lutaml
             attr_reader :unspellable
 
             def initialize(instance, plan, register)
+              @register = register
               @model_prefix = nil
               @forms = {}
               @hoisted = {}
@@ -191,13 +200,31 @@ module Lutaml
                 @hoisted[uri] = prefix
                 @forms[uri] = { prefix: prefix, uri: uri }
               end
+              # The type-analysis plan keys its hoisted set by PREFIX, and
+              # its "remaining namespaces" pass hoists a nested model's
+              # prefix-less namespace in default form — displacing the
+              # root's own default declaration on the one nil key (the
+              # MathML island under a default-namespace UnitsML root,
+              # #1342). Only one default namespace can be declared per
+              # element (W3C): the root keeps its own, and the nested
+              # element declares its namespace where it appears
+              # (qualify!). The displaced form stays spellable; it is no
+              # longer a root declaration. The root's own entry is
+              # restored in the form it was displaced from — default.
+              model_uri = plan[:tree][:ns] && plan[:tree][:ns][:exact]
+              @hoisted.delete_if do |uri, prefix|
+                prefix.nil? && uri != model_uri
+              end
+              if model_uri && !@hoisted.key?(model_uri)
+                @hoisted[model_uri] = nil
+                @forms[model_uri] = { prefix: nil, uri: model_uri }
+              end
               # The writer's own root decision (its rule engine's
               # DefaultPreferenceRule over the built tree): an explicitly
               # :unqualified elementFormDefault never selects the prefix
               # format by itself — only prefixed attribute needs do (W3C).
               # The planner's type-analysis path prefers the prefix format
               # here so children can omit xmlns; the writer does not.
-              model_uri = plan[:tree][:ns] && plan[:tree][:ns][:exact]
               ns_class = mapping.namespace_class
               if ns_class&.element_form_default_set? &&
                   ns_class.element_form_default == :unqualified &&
@@ -257,14 +284,16 @@ module Lutaml
               # :qualified) take the model prefix instead of falling
               # into no namespace.
               ns_class = mapping.namespace_class
-              if instance.element_order.nil? &&
-                  !instance.import_declaration_plan.is_a?(
-                    Lutaml::Xml::DeclarationPlan,
-                  ) && ns_class &&
+              constructed = instance.element_order.nil? &&
+                !instance.import_declaration_plan.is_a?(
+                  Lutaml::Xml::DeclarationPlan,
+                )
+              if constructed && ns_class &&
                   ns_class.attribute_form_default == :qualified &&
                   !ns_class.prefix_default.to_s.empty?
                 @model_prefix = ns_class.prefix_default.to_s
               end
+              @parsed = !constructed
               @default_namespace = @hoisted.any? { |_uri, prefix| prefix.nil? }
             end
 
@@ -290,6 +319,14 @@ module Lutaml
             # out with xmlns="".
             attr_reader :default_namespace
 
+            # The scope the root's children are built under: the root's
+            # own declarations are the bindings in scope.
+            def root_scope(pretty)
+              BlankScope.new(default_namespace, false, pretty,
+                             default: default_namespace_uri,
+                             prefixes: hoisted_prefixes)
+            end
+
             def collect(tree)
               check(tree[:ns])
               (tree[:attributes] || []).each { |a| check(a[:ns]) }
@@ -314,9 +351,81 @@ module Lutaml
               @hoisted[uri]
             end
 
+            # The prefix an exact form spells with: the one the root
+            # declares the URI under, else the form's own (a nested
+            # element's declared prefix, declared on that element).
+            def spelled_prefix(form)
+              return prefix_for(form) unless form.is_a?(::Hash)
+
+              uri = form[:exact]
+              prefix = if form[:nested]
+                         # A nested element's decided form: its recorded
+                         # prefix outranks a root declaration of the same
+                         # URI (the doubly-defined `<a:leaf>` under
+                         # `xmlns=A xmlns:a=A`).
+                         form[:prefix]
+                       elsif @hoisted.key?(uri)
+                         @hoisted[uri]
+                       else
+                         form[:prefix]
+                       end
+              prefix.to_s.empty? ? nil : prefix
+            end
+
+            # The form a nested element spells through: its plan's tree
+            # form carrying the prefix the nested model's own root
+            # decision gives its namespace — the instance's recorded
+            # prefix (format preservation), else the planner's decision
+            # for the nested class, which is the interpretive writer's
+            # form for the nested element (a prefix-default island built
+            # in memory spells `<leaf xmlns=P>`, not `<p:leaf>`). A URI
+            # the root declares spells with the root's form.
+            #
+            # Returns nil — unspellable, the document takes the
+            # interpretive lane — for a PARSED document whose nested
+            # class declares a prefix the decision does not use: its
+            # source may have spelled the island with that prefix
+            # (`<p:leaf xmlns:p=P>`), and the walk capture carries no
+            # element prefix to tell; the interpretive writer reads the
+            # prefix off the instance and preserves it.
+            def nested_form(item, child_plan)
+              form = child_plan[:tree][:ns]
+              return form unless form.is_a?(::Hash)
+              return form if @hoisted.key?(form[:exact])
+
+              recorded = if item.is_a?(::Lutaml::Model::Serialize)
+                           item.xml_namespace_prefix
+                         end
+              prefix = if recorded && !recorded.empty?
+                         recorded
+                       else
+                         (@nested_prefixes ||= {}.compare_by_identity)[child_plan] ||=
+                           root_prefix_for(item.class, child_plan)
+                       end
+              return form if prefix.to_s == form[:prefix].to_s
+              return nil if @parsed && !form[:prefix].to_s.empty?
+
+              { exact: form[:exact], prefix: prefix, nested: true }
+            end
+
+            # The planner's hoisted prefix for a class's own namespace
+            # when the class is a document root (nil for the
+            # default-namespace form) — its type-analysis decision.
+            def root_prefix_for(klass, child_plan)
+              mapping = child_plan[:mapping]
+              uri = child_plan[:tree][:ns][:exact]
+              needs = Lutaml::Xml::NamespaceCollector.new(@register).collect(
+                nil, mapping, mapper_class: klass
+              )
+              declared = Lutaml::Xml::DeclarationPlanner.new(@register).plan(
+                klass, mapping, needs, options: {}
+              )
+              declared.root_node&.hoisted_declarations&.key(uri)
+            end
+
             # The wire spelling for a local name under this form: the
-            # planner's hoisted prefix for the URI, or unprefixed when
-            # hoisted as the default namespace.
+            # declared prefix for the URI, or unprefixed when the URI is
+            # in default-namespace form.
             def spell(local, ns_form = nil)
               if ns_form.nil?
                 # No row ns: the element belongs to the model's own
@@ -326,19 +435,19 @@ module Lutaml
                 return @model_prefix ? "#{@model_prefix}:#{local}" : local
               end
 
-              uri = if ns_form.is_a?(Hash)
-                      ns_form[:exact]
-                    else
-                      @forms.key?(ns_form) ? @forms[ns_form][:uri] : nil
-                    end
-              prefix = uri ? @hoisted[uri] : nil
+              prefix = if ns_form.is_a?(Hash)
+                         spelled_prefix(ns_form)
+                       else
+                         uri = @forms.key?(ns_form) ? @forms[ns_form][:uri] : nil
+                         uri ? @hoisted[uri] : nil
+                       end
               prefix ? "#{prefix}:#{local}" : local
             end
 
             def form_for(ns_form)
               return nil if ns_form.nil? || ns_form == :none
 
-              ns_form.is_a?(Hash) ? { prefix: @hoisted[ns_form[:exact]], uri: ns_form[:exact] } : @forms[ns_form]
+              ns_form.is_a?(Hash) ? { prefix: spelled_prefix(ns_form), uri: ns_form[:exact] } : @forms[ns_form]
             end
 
             # Declaration order matches the interpretive writer: the
@@ -362,6 +471,26 @@ module Lutaml
                 @declared[[prefix, uri]] = true
                 root.add_namespace_definition(prefix, uri)
               end
+            end
+
+            private
+
+            # The URI the root declares as the default namespace, if any.
+            def default_namespace_uri
+              entry = @hoisted.find { |_uri, prefix| prefix.nil? }
+              entry&.first
+            end
+
+            # The prefix bindings the root declares.
+            def hoisted_prefixes
+              prefixes = {}
+              @hoisted.each do |uri, prefix|
+                prefixes[prefix] = uri unless prefix.nil?
+              end
+              @extra_declarations.each do |prefix, uri|
+                prefixes[prefix] = uri unless prefix.nil?
+              end
+              prefixes
             end
           end
 
@@ -449,7 +578,12 @@ module Lutaml
                   child_plan = nested_plans[[item.class, name]] ||
                     (nested_plans[[item.class, name]] = PlanCompiler.compile(item.class, reg))
                   row_ns = nested_child_ns(child_plan, ns_index[name],
-                                           inherited_ns)
+                                           inherited_ns, plan[:tree][:ns],
+                                           rule)
+                  row_ns = ns_ctx.nested_form(item, child_plan) if ns_ctx &&
+                    row_ns.equal?(child_plan[:tree][:ns])
+                  return nil unless row_ns
+
                   form = spelled_form(row_ns, inherited_ns, plan)
                   # The ROW's wire name wins over the child plan's
                   # root — distinct rows (sz, szCs) share one class.
@@ -710,13 +844,21 @@ module Lutaml
 
                   child_plan = nested_plans_for(plan)[[item.class, object.name]] ||
                     (nested_plans_for(plan)[[item.class, object.name]] = PlanCompiler.compile(item.class, reg))
-                  child_ns = nested_child_ns(child_plan, row_ns, inherited_ns)
+                  child_ns = nested_child_ns(child_plan, row_ns, inherited_ns,
+                                             plan[:tree][:ns], row_rule)
+                  own_ns = child_ns.equal?(child_plan[:tree][:ns])
+                  child_ns = ns_ctx.nested_form(item, child_plan) if ns_ctx && own_ns
+                  return nil unless child_ns
+
                   child = element.create_child(
                     spell(ns_ctx, object.name, child_ns),
                   )
+                  # A child model's own namespace (reached over the row's
+                  # bare match form) is not the row's blank spelling.
                   child_scope = subtree_scope(
                     scope,
-                    qualify!(child, child_ns, blank, scope, ns_ctx),
+                    qualify!(child, child_ns, own_ns ? false : blank,
+                             scope, ns_ctx),
                   )
                   if ordered_walk?(child_plan, item)
                     return nil unless build_ordered(child, item, child_plan,
@@ -949,12 +1091,18 @@ module Lutaml
                     nested_plans_for(plan)[[item.class, name]] ||
                     (nested_plans_for(plan)[[item.class, name]] =
                        PlanCompiler.compile(item.class, reg))
-                  child_ns = nested_child_ns(child_plan, ns_form, inherited_ns)
+                  child_ns = nested_child_ns(child_plan, ns_form, inherited_ns,
+                                             plan[:tree][:ns], row_rule)
+                  own_ns = child_ns.equal?(child_plan[:tree][:ns])
+                  child_ns = ns_ctx.nested_form(item, child_plan) if ns_ctx && own_ns
+                  return false unless child_ns
+
                   child = element.create_child(
                     spell(ns_ctx, name, child_ns),
                   )
                   child_scope = subtree_scope(
-                    scope, qualify!(child, child_ns, blank, scope, ns_ctx)
+                    scope, qualify!(child, child_ns, own_ns ? false : blank,
+                                    scope, ns_ctx)
                   )
                   if ordered_walk?(child_plan, item)
                     return nil unless build_ordered(child, item, child_plan,
@@ -1042,11 +1190,25 @@ module Lutaml
           # re-routes to the same attribute on reparse.
           # A nested child's namespace form. A row spelled :unqualified wins
           # over the child plan's own namespace: under a parent whose
-          # elementFormDefault is not :qualified, locally declared elements
-          # stay bare even when the child model declares the namespace
-          # (the interpretive writer's determine_element_namespace scope).
-          def nested_child_ns(child_plan, row_ns, inherited_ns)
-            return row_ns if %i[unqualified blank].include?(row_ns)
+          # elementFormDefault is not :qualified, locally declared
+          # elements stay bare even when the child model declares the
+          # namespace (the interpretive writer's determine_element_namespace
+          # scope). Except under a NAMESPACE-LESS parent: there the compiler
+          # binds the row :unqualified as the walk's match form only (bare,
+          # or an inherited default xmlns — leptris#1560), and a child model
+          # that declares a namespace still spells and declares it (the
+          # interpretive priority-1 rule: the type's namespace wins). An
+          # explicit `form :unqualified` rule stays bare.
+          def nested_child_ns(child_plan, row_ns, inherited_ns,
+                              parent_ns = nil, rule = nil)
+            if %i[unqualified blank].include?(row_ns)
+              if row_ns == :unqualified && parent_ns.nil? &&
+                  child_plan[:tree][:ns] && !(rule && rule.form == :unqualified)
+                return child_plan[:tree][:ns]
+              end
+
+              return row_ns
+            end
 
             child_plan[:tree][:ns] || row_ns || inherited_ns
           end
@@ -1085,28 +1247,53 @@ module Lutaml
               # Bare, or spelled through a default-namespace form: the
               # child opts out, on the first such child of each parent
               # under pretty output.
-              default_spelled = !form.is_a?(::Hash) || (ns_ctx &&
-                ns_ctx.prefix_for(form[:exact]).nil?)
+              default_spelled = !form.is_a?(::Hash) ||
+                (ns_ctx && ns_ctx.spelled_prefix(form).nil?)
               if default_spelled && scope.root_default &&
                   !(scope.pretty && scope.done)
                 child.set_attribute("xmlns", "")
                 scope.done = true
-                BlankScope.new(scope.root_default, true, scope.pretty)
+                BlankScope.new(scope.root_default, true, scope.pretty,
+                               prefixes: scope.prefixes)
               end
-            elsif scope.blank && form.is_a?(::Hash) && ns_ctx &&
-                ns_ctx.prefix_for(form[:exact]).nil?
-              # A default-namespace child inside an opted-out subtree
-              # re-declares its namespace here: the root's declaration
-              # no longer reaches it.
-              child.set_attribute("xmlns", form[:exact].to_s)
-              BlankScope.new(scope.root_default, false, scope.pretty)
+            elsif form.is_a?(::Hash) && ns_ctx
+              declare_on_self(child, form, scope, ns_ctx)
+            end
+          end
+
+          # A child spelled in a namespace nothing in scope binds declares
+          # it on itself (the interpretive writer's placement for a child
+          # whose namespace differs from its parent's — the MathML island
+          # under a default-namespace UnitsML root, #1342): the default
+          # form when the URI is not the default in scope, the prefix form
+          # when the prefix is not bound to it. The scope the child's own
+          # children are built under, nil when nothing changed.
+          def declare_on_self(child, form, scope, ns_ctx)
+            uri = form[:exact].to_s
+            return if uri.empty?
+
+            prefix = ns_ctx.spelled_prefix(form)
+            if prefix.nil?
+              return if scope.default == uri
+
+              child.set_attribute("xmlns", uri)
+              BlankScope.new(scope.root_default || uri, false, scope.pretty,
+                             default: uri, prefixes: scope.prefixes)
+            else
+              return if scope.prefixes[prefix] == uri
+
+              child.set_attribute("xmlns:#{prefix}", uri)
+              BlankScope.new(scope.root_default, false, scope.pretty,
+                             default: scope.default,
+                             prefixes: scope.prefixes.merge(prefix => uri))
             end
           end
 
           # The scope a nested child's subtree is built under.
           def subtree_scope(scope, changed)
             changed || BlankScope.new(scope.root_default, scope.blank,
-                                      scope.pretty)
+                                      scope.pretty, default: scope.default,
+                                                    prefixes: scope.prefixes)
           end
 
           def add_leaf(element, name, value, doc, attrs: nil, cdata: false,
