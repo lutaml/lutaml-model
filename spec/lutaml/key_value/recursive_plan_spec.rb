@@ -256,19 +256,43 @@ RSpec.describe "recursive model graphs on the compiled KV plan" do
       expect(hash).to eq("name" => "leaf")
     end
 
-    it "emits a chain carrying a collection at every level, siblings in order" do
+    # A singular row and a two-item collection row on every level: each
+    # level's items complete while the level's frame is still open.
+    def wide_chain(depth)
       doc = { "name" => "leaf", "children" => [{ "name" => "sib" }] }
-      (5_000 - 1).times do
+      (depth - 1).times do
         doc = { "name" => "n", "child" => doc,
                 "children" => [{ "name" => "a" }, { "name" => "b" }] }
       end
-      node = RecursivePlanNode.from_hash(doc).to_hash
+      doc
+    end
+
+    it "hydrates a chain carrying two children at every level, siblings in order" do
+      $stderr.puts "WIDE: hydrate start"
+      node = RecursivePlanNode.from_hash(wide_chain(5_000))
+      $stderr.puts "WIDE: hydrate done"
+
+      4_999.times do
+        expect(node.children.map(&:name)).to eq(%w[a b])
+        node = node.child
+      end
+      expect(node.children.map(&:name)).to eq(["sib"])
+      $stderr.puts "WIDE: hydrate asserted"
+    end
+
+    it "emits that chain with the same siblings in order" do
+      $stderr.puts "WIDE: emit start"
+      node = RecursivePlanNode.from_hash(wide_chain(5_000))
+      $stderr.puts "WIDE: emit hydrated"
+      node = node.to_hash
+      $stderr.puts "WIDE: emit done"
 
       4_999.times do
         expect(node["children"]).to eq([{ "name" => "a" }, { "name" => "b" }])
         node = node["child"]
       end
       expect(node).to eq("name" => "leaf", "children" => [{ "name" => "sib" }])
+      $stderr.puts "WIDE: emit asserted"
     end
 
     # The stdlib generator bounds nesting at 100 by default; the option is
