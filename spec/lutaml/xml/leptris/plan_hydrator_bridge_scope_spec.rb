@@ -119,22 +119,33 @@ RSpec.describe Lutaml::Xml::Leptris::PlanHydrator do
     expect(Thread.current[context_key]).to be_nil
   end
 
-  it "lets a dropped model's source tree be collected" do
-    skip "needs ObjectSpace::WeakMap" unless defined?(ObjectSpace::WeakMap)
+  # The context is not memoized across deserializations — the mechanism
+  # behind #1335 — and a fresh one is created for the next parse. (That a
+  # dropped model's tree is then collected is asserted in the release
+  # gates, in an isolated process: a GC outcome inside the shared suite
+  # process is order- and platform-dependent.)
+  it "gives every top-level deserialization its own bridge context" do
+    seen = {}
+    probe = Class.new(Lutaml::Model::Serializable) do
+      attr_accessor :context
 
-    seen = ObjectSpace::WeakMap.new
-    parse_and_drop = lambda do |kept|
-      holder = BridgeScopeSpec::Holder.from_xml(
-        "<holder><inner><name>a</name></inner><leaf><label>b</label></leaf></holder>",
-      )
-      kept[holder.leaf.seen_element] = true
-      kept[holder.inner] = true
+      attribute :label, :string
+      xml do
+        element "probe"
+        map_element "label", to: :label, with: { from: :label_from, to: :label_to }
+      end
+      define_method(:label_from) do |model, element|
+        model.context = Thread.current[Lutaml::Xml::Leptris::PlanHydrator::BRIDGE_CONTEXT_KEY]
+        model.label = element.text
+      end
+      def label_to(model, parent, doc); end
     end
-    parse_and_drop.call(seen)
+    probe.from_xml("<probe><label>a</label></probe>").context.then { |c| seen[:first] = c }
+    probe.from_xml("<probe><label>b</label></probe>").context.then { |c| seen[:second] = c }
 
-    5.times { GC.start }
-    live = 0
-    seen.each_key { |_key| live += 1 }
-    expect(live).to eq(0)
+    expect(seen[:first]).not_to be_nil
+    expect(seen[:second]).not_to be_nil
+    expect(seen[:second]).not_to equal(seen[:first])
+    expect(Thread.current[context_key]).to be_nil
   end
 end
