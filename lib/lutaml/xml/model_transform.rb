@@ -293,13 +293,14 @@ module Lutaml
         # An explicit mapping (#176 profiles) governs the rules and the
         # metadata alike; its own catch-all rule applies.
         xml_mapping = options[:mappings] || mappings_for(:xml, effective_register)
-        mappings = xml_mapping.mappings(effective_register)
+        base_rules = xml_mapping.mappings(effective_register)
+        mappings = base_rules
         # Catch-all rule (map_any_element): iterated like any other,
         # claiming every child no explicit rule matches. Skipped when
         # absent — the unconditional array concat minted one fresh
         # Array per hydrated instance against the frozen cached list.
         catch_all = xml_mapping.any_element_rule
-        mappings = mappings + [catch_all] if catch_all
+        mappings = base_rules + [catch_all] if catch_all
         default_namespace = options[:default_namespace]
         ordered_option = options[:ordered]
         mixed_content_option = options[:mixed_content]
@@ -398,14 +399,28 @@ module Lutaml
         decode_entities_flag = decode_html_entities_for(instance,
                                                         effective_register)
         deserialize_attributes = attributes
-        mappings.each do |rule|
+        # lutaml-model#1333: with a dispatch for this class, the element
+        # visits only the rules its own names select (plus the ones
+        # every element visits) and the unvisited rules' replays are
+        # one compiled seed after the loop; otherwise every rule is
+        # visited and replays itself.
+        # lutaml-model#1333: with a dispatch for this class, the element
+        # visits only the rules its own names select (plus the ones
+        # every element visits), and the unvisited rules' replays are
+        # one compiled seed after the loop; otherwise every rule is
+        # visited and replays itself.
+        indexed = records && rule_visit_list(instance, effective_register,
+                                             base_rules, mappings,
+                                             child_names_set,
+                                             attribute_local_names)
+        (indexed ? indexed[0].map { |index| mappings[index] } : mappings).each do |rule|
           record = records&.[](rule)
 
           # #903/#922: replay-or-drop unmatched rules; never clobber
           # a mid-parse custom-writer assignment.
-          next if replay_unmatched_rule(child_names_set,
-                                        attribute_local_names, record,
-                                        rule, instance, defaults_used)
+          next if !indexed &&
+            replay_unmatched_rule(child_names_set, attribute_local_names,
+                                  record, rule, instance, defaults_used)
 
           rule_to = rule.to
 
@@ -547,6 +562,10 @@ module Lutaml
 
           instance.value_set_for(rule_to)
         end
+
+        # The unvisited replayable scalar rules end at nil here, where
+        # each of their replays wrote it.
+        instance.public_send(indexed[1].nil_seed, indexed[0]) if indexed
 
         defaults_used.each do |attr_name|
           instance.using_default_for(attr_name)
@@ -994,6 +1013,94 @@ _effective_register)
                           :unmatched_local, :unmatched_kind,
                           :unmatched_name)
 
+      # The name-indexed dispatch of one class's rules
+      # (lutaml-model#1333). A schema class declares hundreds of rules
+      # and an element carries a few children; visiting every rule to
+      # find them paid a record lookup and a name test per rule per
+      # node, and the unmatched majority a replay apiece.
+      # `always_visited` holds the rules every element visits whatever
+      # it carries; `name_index` and `attribute_index` key the
+      # replayable rules by the names that make an element visit one;
+      # `nil_seed` is the compiled method that ends an unvisited scalar
+      # at nil. With `eligible` set, that seed is all the unvisited
+      # rules' replays amounted to (see compile_rule_dispatch).
+      RuleDispatch = Struct.new(:rules, :eligible, :always_visited,
+                                :name_index, :attribute_index, :nil_seed)
+
+      def compile_rule_dispatch(model_class, register, mapping, records)
+        dispatch = RuleDispatch.new(nil, false, nil, nil, nil, nil)
+        return dispatch unless mapping
+
+        rules = mapping.mappings(register)
+        dispatch.rules = rules
+        always_visited = []
+        by_name = {}
+        by_attribute = {}
+        targets = ::Hash.new(0)
+        writer_rule = false
+        rules.each_with_index do |rule, index|
+          targets[rule.to] += 1
+          record = records[rule]
+          if record.unmatched_mode.nil?
+            always_visited << index
+            writer_rule ||= rule.has_custom_method_for_deserialization? ||
+              rule.delegate || (rule.when_attribute && !rule.when_attribute.empty?)
+          elsif record.unmatched_kind
+            [record.unmatched_name, record.unmatched_local].compact.each do |name|
+              (by_attribute[name] ||= []) << index
+            end
+          else
+            record.unmatched_names.each do |name|
+              (by_name[name] ||= []) << index
+            end
+          end
+        end
+        dispatch.always_visited = always_visited.freeze
+        dispatch.name_index = by_name.freeze
+        dispatch.attribute_index = by_attribute.freeze
+        # The bulk form is exact when nothing in the rule loop can write
+        # an attribute another rule owns: no custom `from:` method,
+        # delegate or when_attribute dispatch, and no two rules on one
+        # attribute. An unvisited rule's attribute is then still at its
+        # seed where its replay would have run, so both guards passed,
+        # and the replay's whole effect was the nil write (a scalar's
+        # uninitialized marker becoming nil; a collection keeps the
+        # shared sentinel) plus a using-default mark, which is what an
+        # untouched attribute reads as anyway.
+        dispatch.eligible = !writer_rule && targets.values.all?(1)
+        if dispatch.eligible
+          dispatch.nil_seed = compile_unmatched_nil_seed(model_class, register,
+                                                          mapping, rules,
+                                                          records)
+        end
+        dispatch
+      end
+
+      # The compiled seed for the unvisited replayable scalar rules: the
+      # nil each one's replay wrote, for the rules this element did not
+      # visit. Named per mapping version — a rule set that changes
+      # compiles a new method instead of going stale.
+      def compile_unmatched_nil_seed(model_class, register, mapping, rules,
+                                      records)
+        register_id = (register || :default).to_s.gsub(/[^a-zA-Z0-9_]/, "_")
+        method_name = :"__lutaml_xml_unmatched_nil_#{register_id}_v#{mapping.rule_records_version}"
+        return method_name if model_class.method_defined?(method_name, false)
+
+        lines = rules.each_with_index.filter_map do |rule, index|
+          record = records[rule]
+          next unless record.unmatched_mode == :write_nil && !record.attr.collection?
+
+          "@#{rule.to} = nil unless visit.include?(#{index})"
+        end
+        model_class.class_eval(<<~RUBY, __FILE__, __LINE__ + 1) # rubocop:disable Style/DocumentDynamicEvalDefinition
+          def #{method_name}(visit)
+            #{lines.join("\n")}
+            nil
+          end
+        RUBY
+        method_name
+      end
+
       def compiled_rule_records(model_class, register, grouped_plain_rules)
         return {}.compare_by_identity unless model_class.include?(Lutaml::Model::Serialize)
 
@@ -1108,9 +1215,53 @@ _effective_register)
             rule.name.to_s,
           )
         end
-        entry = Struct.new(:version, :records).new(version, records)
+        entry = RULE_RECORDS_ENTRY.new(version, records,
+                                       compile_rule_dispatch(model_class, register,
+                                                             mapping, records))
         per_class[register] = entry
         records
+      end
+
+      # One compiled entry per (model class, register): the rule
+      # records and, keyed on the same mapping version, the dispatch.
+      RULE_RECORDS_ENTRY = Struct.new(:version, :records, :dispatch)
+
+      # The dispatch compiled with the class's rule records (nil before
+      # the records, or for a class that has none).
+      def rule_dispatch(model_class, register)
+        return unless model_class.is_a?(Class) &&
+          model_class.include?(Lutaml::Model::Serialize)
+
+        RULE_RECORDS[model_class.object_id]&.[](register)&.dispatch # rubocop:disable Lint/HashCompareByIdentity
+      end
+
+      # The rules this element visits, as rule indexes in rule order —
+      # or nil, when the element has to take the per-rule path: no
+      # child or attribute names to match against (not an element), or
+      # a mapping other than the class's own for the register (an
+      # explicit `mappings:` option, whose rules the dispatch was not
+      # built from).
+      def rule_visit_list(instance, register, base_rules, rules,
+                          child_names_set, attribute_local_names)
+        return nil unless child_names_set && attribute_local_names
+
+        dispatch = rule_dispatch(instance.class, register)
+        return nil unless dispatch&.eligible && dispatch.rules.equal?(base_rules)
+
+        visit = dispatch.always_visited.dup
+        child_names_set.each do |name|
+          hits = dispatch.name_index[name]
+          visit.concat(hits) if hits
+        end
+        attribute_local_names.each do |name|
+          hits = dispatch.attribute_index[name]
+          visit.concat(hits) if hits
+        end
+        visit.sort!
+        visit.uniq!
+        # The catch-all rides after the mapping's own rules.
+        visit << base_rules.size if rules.size > base_rules.size
+        [visit, dispatch]
       end
 
       def attribute_for_rule_static(model_class, rule, register)
