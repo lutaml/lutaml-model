@@ -1007,6 +1007,61 @@ puts SomeModel.new.to_yaml
 ----
 ====
 
+=== Finding the attributes that carry content
+
+A model class often declares many more attributes than any one instance
+carries: a class generated from a schema declares hundreds, and a parsed node
+sets one to three of them. A consumer that walks the typed model to find those
+few used to read every declared attribute. Reading an unset collection hands
+out an empty Array of the instance's own, so such a walk materialized one empty
+collection per unset collection attribute on every node it visited.
+
+`each_lutaml_content_attribute` yields the name and the value of each attribute
+that carries content, in declaration order, and `lutaml_content_attributes`
+returns the same pairs as an Array. Both read the stored state instead of
+calling the readers, so looking at an unset collection leaves it untouched.
+
+.Using the content enumeration
+[example]
+====
+[source,ruby]
+----
+class Stem < Lutaml::Model::Serializable
+  attribute :id, :string
+  attribute :text, :string
+  attribute :variants, Stem, collection: true
+  attribute :source, :string
+
+  xml do
+    element "stem"
+    map_attribute "id", to: :id
+    map_element "text", to: :text
+    map_element "variants", to: :variants
+  end
+end
+
+stem = Stem.from_xml('<stem id="s1"><text>x + 1</text></stem>')
+
+stem.lutaml_content_attributes
+# => [[:id, "s1"], [:text, "x + 1"]]
+
+stem.each_lutaml_content_attribute do |name, value|
+  puts "#{name}: #{value.inspect}"
+end
+# id: "s1"
+# text: "x + 1"
+----
+====
+
+An attribute carries content when its value is neither nil, nor an empty
+Array, String or Hash; `false` and `0` carry content. An enum, a reference and
+a derived attribute are read through their readers, as any caller's read would.
+The enumeration therefore agrees with reading every declared attribute and
+keeping what is not empty, with the one difference that an unset collection is
+never materialized by being looked at.
+
+Nothing is cached: the attributes are scanned on every call, so an in-place
+`stem.variants << variant` on an empty collection is there on the next call.
 
 === Derived attributes
 

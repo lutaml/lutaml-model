@@ -309,6 +309,41 @@ module Lutaml
         @using_default[attribute_name]
       end
 
+      # Yields each attribute of this instance that carries content, as
+      # its name and value, in declaration order (lutaml-model#1345).
+      #
+      # A model class declares hundreds of attributes and an instance
+      # carries a few. A consumer that reads every attribute to find
+      # them materializes an empty Array per unset collection (the
+      # reader's own contract), so the enumeration reads the stored
+      # state instead: an unset collection stays at its shared sentinel,
+      # and nothing is allocated for what is not there. nil, the
+      # uninitialized marker and an empty Array, String or Hash carry
+      # nothing; `false` and `0` do. An enum, reference or derived
+      # attribute is read through its reader, as any caller's read
+      # would. Nothing is cached: an in-place `items << item` on an
+      # empty collection is there on the next call.
+      #
+      # @return [self] when a block is given
+      # @return [Enumerator] the `[name, value]` pairs, without a block
+      def each_lutaml_content_attribute(&block)
+        return enum_for(:each_lutaml_content_attribute) unless block
+
+        public_send(self.class.lutaml_content_scanner_name!(lutaml_register),
+                    &block)
+        self
+      end
+
+      # The attributes of this instance that carry content, as
+      # `[name, value]` pairs in declaration order.
+      #
+      # @return [Array<Array(Symbol, Object)>]
+      def lutaml_content_attributes
+        pairs = []
+        each_lutaml_content_attribute { |name, value| pairs << [name, value] }
+        pairs
+      end
+
       def method_missing(method_name, *args, &block)
         if method_name.to_s.end_with?("=") && attribute_exist?(method_name)
           define_singleton_method(method_name) do |value|
