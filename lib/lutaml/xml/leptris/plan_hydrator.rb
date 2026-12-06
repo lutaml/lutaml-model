@@ -19,8 +19,40 @@ module Lutaml
         # child_row_plans).
         CHILD_ROW_KINDS = %i[nested ordered_deferred].freeze
         XSI_URI = "http://www.w3.org/2001/XMLSchema-instance"
+        # Fiber-local bridge context and its nesting depth (see call).
+        BRIDGE_CONTEXT_KEY = :lutaml_plan_hydrator_bridge_context
+        BRIDGE_DEPTH_KEY = :lutaml_plan_hydrator_bridge_depth
 
         class << self
+          # Wrappers for deferred islands bridge leptris nodes into one
+          # moxml context per top-level deserialization, never for the
+          # process: on Ruby >= 4.0 (and < 3.4) moxml's wrapper registry
+          # is a strong Hash (moxml#303), and a context kept any longer
+          # pins every bridged document's whole tree for the life of the
+          # process — one registered wrapper references its native, the
+          # native its document, the document every node
+          # (lutaml-model#1335). Wrappers a model keeps stay alive
+          # through the model's own references; the registry's go when
+          # the deserialization returns.
+          def call(model_class, plan, value, **kwargs)
+            depth = (Thread.current[BRIDGE_DEPTH_KEY] || 0) + 1
+            Thread.current[BRIDGE_DEPTH_KEY] = depth
+            begin
+              hydrate(model_class, plan, value, **kwargs)
+            ensure
+              release_bridge_context(depth)
+            end
+          end
+
+          def release_bridge_context(depth)
+            if depth > 1
+              Thread.current[BRIDGE_DEPTH_KEY] = depth - 1
+            else
+              Thread.current[BRIDGE_DEPTH_KEY] = nil
+              Thread.current[BRIDGE_CONTEXT_KEY] = nil
+            end
+          end
+
           # plan: the compiled plan entry for model_class
           # value: the walk root PlanValue (element)
           # node: the parsed source element (leptris); ordered/mixed
@@ -31,8 +63,8 @@ module Lutaml
           #   :lazy is honored as :eager — the lazy variant pins the
           #   raw engine DOM, the retention the eager default exists
           #   to avoid)
-          def call(model_class, plan, value, parent: nil, node: nil,
-                   register: nil, declaration_plan_mode: :eager, intern: nil)
+          def hydrate(model_class, plan, value, parent: nil, node: nil,
+                      register: nil, declaration_plan_mode: :eager, intern: nil)
             # The child model's declared lutaml_default_register takes
             # precedence over the ambient register — the same
             # resolve_for_child contract the interpretive path applies.
@@ -107,6 +139,8 @@ module Lutaml
             CollectionConsolidation.call(instance, register)
             instance
           end
+
+          private :hydrate, :release_bridge_context
 
           # leptris#1874: snapshot rows -> the ns_data hash
           # ({path => {prefix_key => {uri:, prefix:, format:}}}), the
@@ -804,7 +838,7 @@ module Lutaml
           end
 
           def bridge_context
-            @bridge_context ||= Moxml::Context.new(:leptris)
+            Thread.current[BRIDGE_CONTEXT_KEY] ||= Moxml::Context.new(:leptris)
           end
 
           # Rows carry the delegate NAME (the interpretive
