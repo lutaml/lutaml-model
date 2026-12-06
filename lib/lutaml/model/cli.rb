@@ -70,7 +70,13 @@ module Lutaml
         format = path.split(".").last.downcase
         format = "yaml" if format == "yml"
 
-        model.public_send("from_#{format}", content)
+        if format == "xml"
+          # A malformed document is reported, never compared as a
+          # recovered tree — whatever the engine would recover.
+          model.from_xml(content, strict: true)
+        else
+          model.public_send("from_#{format}", content)
+        end
       rescue StandardError => e
         raise StandardError, "Error parsing file #{path}: #{e.message}"
       end

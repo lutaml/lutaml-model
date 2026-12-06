@@ -294,6 +294,7 @@ module Lutaml
           # Check if element was created from nil value with render_nil option
           if element.is_a?(Lutaml::Xml::DataModel::XmlElement) && element.xsi_nil
             attributes["xsi:nil"] = true
+            declare_xsi_prefix(xml)
           end
 
           # Create element
@@ -471,6 +472,21 @@ module Lutaml
         end
 
         private
+
+        # xsi:nil spells the xsi prefix: the document root declares it,
+        # as it does for xsi:schemaLocation (a parsed source's own
+        # declaration is kept by the stored plan, so this adds nothing
+        # on a round trip).
+        def declare_xsi_prefix(xml)
+          root = xml.doc.root
+          return unless root
+          return if root.in_scope_namespaces.any? do |ns|
+            ns.prefix == W3c::XsiNamespace.prefix_default
+          end
+
+          root.add_namespace(W3c::XsiNamespace.prefix_default,
+                             W3c::XsiNamespace.uri)
+        end
 
         def build_type_only_element(xml, element, xml_mapping, plan, options,
     mapper_class)

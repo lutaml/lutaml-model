@@ -233,6 +233,10 @@ Error parsing file data.xml: Invalid XML syntax
 ----
 *Solution:* Verify file format and syntax. The CLI will attempt to parse files according to their extension.
 
+XML files are parsed strictly: a malformed document is reported as above
+rather than compared as a recovered tree, whatever the engine would have
+recovered from it.
+
 == Supported File Formats
 
 The compare command automatically detects file format based on extension:

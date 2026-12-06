@@ -92,6 +92,22 @@ the mapped one — and one stays interpretive for an engine reason: an
 `xsi:nil` mark on a nested element (below the root's own children),
 which the engine walk does not surface.
 
+Round trips keep what the parsed root declared. Every namespace the
+source declared on the root is declared again — an extra vocabulary the
+document carried, the prefix a captured raw fragment spells, or a
+second prefix a default-namespace root bound its own namespace to —
+exactly as the standard pipeline keeps them. A `render_nil` element
+spells `xsi:nil`, and a constructed document declares the `xsi` prefix
+for it on the root (a parsed one already carries the declaration).
+
+Parsing strictness is a property of the lane unless you ask for
+otherwise: the leptris plan lane parses strictly (malformed input
+raises `InvalidFormatError`), while the standard pipeline recovers
+whatever its engine recovers — Nokogiri recovers most malformed input
+into a best-effort tree. `from_xml(xml, strict: true)` asks for the
+raising contract on every lane; the `lutaml-model compare` command
+always parses strictly.
+
 Version floor note: leptris 1.9.320+ retains child-row namespace
 URIs engine-side and matches plain attribute rows against
 namespace-qualified wire spellings. On older engines, models whose

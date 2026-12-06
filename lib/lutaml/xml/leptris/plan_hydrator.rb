@@ -666,9 +666,12 @@ module Lutaml
                 # reader's shape: the text runs when the element has
                 # non-text children (validate flags a singular target
                 # holding them), the joined text otherwise.
+                # Several runs mean non-text nodes between them (text
+                # nodes only split at a child boundary).
                 instance.public_send(:"#{attr.name}=",
                                      content_text(node, runs,
-                                                  element_children))
+                                                  element_children ||
+                                                  runs.size > 1))
               when :raw
                 raws = raw_strings(value, wire_name)
                 next if raws.empty?
@@ -848,11 +851,11 @@ module Lutaml
           # The interpretive XmlElement#text shape for a singular
           # content attribute: the text runs when the source element has
           # non-text children (mixed content), the joined text otherwise.
-          # Mapped element children show in the walk's own capture; an
-          # unmapped one only on the source node, consulted when the
-          # hydration already holds it (the buckets chain is not kept
-          # for this — 85 singular content attributes ride every NISO
-          # JATS paragraph).
+          # Mapped element children and child-split runs show in the
+          # walk's own capture; a single run beside an unmapped element
+          # only on the source node, consulted when the hydration already
+          # holds it (the buckets chain is not kept for this — 85
+          # singular content attributes ride every NISO JATS paragraph).
           def content_text(node, runs, element_children)
             return runs if element_children
             return runs.join unless node

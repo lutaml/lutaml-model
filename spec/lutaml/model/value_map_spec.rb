@@ -185,8 +185,9 @@ RSpec.describe "ValueMap" do
       end
 
       let(:expected_xml) do
+        # xsi:nil spells the xsi prefix: the root declares it.
         <<~XML.strip
-          <WithValueMaps>
+          <WithValueMaps xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
             <omittedAsNil xsi:nil="true"/>
             <omittedAsEmpty/>
             <nilAsNil xsi:nil="true"/>

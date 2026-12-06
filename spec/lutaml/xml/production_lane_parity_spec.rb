@@ -500,6 +500,81 @@ module ProductionLaneParitySpec
     end
   end
 
+  # A namespaced model with a raw capture: the parsed root's extra
+  # declarations must survive the round trip (the interpretive writer's
+  # stored-plan behavior).
+  RawDocNs = Class.new(Lutaml::Xml::W3c::XmlNamespace) do
+    uri "http://example.com/production-lane/raw-doc"
+    prefix_default "d"
+  end
+
+  class RawDoc < Lutaml::Model::Serializable
+    attribute :title, :string
+    attribute :svg_data, :string
+
+    xml do
+      element "doc"
+      namespace RawDocNs
+      map_element "title", to: :title
+      map_element "svg", to: :svg_data, raw: :element
+    end
+  end
+
+  DoubledNs = Class.new(Lutaml::Xml::W3c::XmlNamespace) do
+    uri "http://example.com/production-lane/doubled"
+    prefix_default "ex"
+  end
+
+  class Doubled < Lutaml::Model::Serializable
+    attribute :title, :string
+    attribute :code, :string
+
+    xml do
+      element "doubled"
+      namespace DoubledNs
+      map_element "title", to: :title
+      map_attribute "code", to: :code
+    end
+  end
+
+  class NilMarked < Lutaml::Model::Serializable
+    attribute :name, :string
+    attribute :note, :string
+
+    xml do
+      element "nil-marked"
+      map_element "name", to: :name
+      map_element "note", to: :note, render_nil: true
+    end
+  end
+
+  class StrictParsed < Lutaml::Model::Serializable
+    attribute :name, :string
+
+    xml do
+      element "strict"
+      map_content to: :name
+    end
+  end
+
+  class UnmappedChildContent < Lutaml::Model::Serializable
+    attribute :content, :string
+
+    xml do
+      element "unmapped-content"
+      map_content to: :content
+    end
+  end
+
+  class UnmappedHolder < Lutaml::Model::Serializable
+    attribute :inner, UnmappedChildContent
+
+    xml do
+      element "holder"
+      map_element "unmapped-content", to: :inner
+    end
+  end
+
   # An unordered mapping whose instances may carry a tracked
   # element_order (the order-tracker pattern, lutaml-model#977).
   class Tracked < Lutaml::Model::Serializable
@@ -868,6 +943,78 @@ RSpec.describe "production-lane parity" do
     expect(doc.titles).to be_a(ProductionLaneParitySpec::NestedTitles)
     expect(doc.titles.items.map(&:content)).to eq(["Title One", "Title Two"])
     expect(doc.to_xml).to be_xml_equivalent_to(xml)
+  end
+
+  describe "source declarations" do
+    it "keeps the prefix a captured raw fragment spells" do
+      source = '<d:doc xmlns:d="http://example.com/production-lane/raw-doc" ' \
+               'xmlns:s="http://www.w3.org/2000/svg">' \
+               "<d:title>T</d:title><s:svg><s:rect/></s:svg></d:doc>"
+      output = ProductionLaneParitySpec::RawDoc.from_xml(source).to_xml
+
+      expect(output).to include('xmlns:d="http://example.com/production-lane/raw-doc"',
+                                'xmlns:s="http://www.w3.org/2000/svg"', "<s:svg>")
+    end
+
+    it "keeps an extra vocabulary the parsed root declared" do
+      source = '<ex:doubled xmlns:ex="http://example.com/production-lane/doubled" ' \
+               'xmlns:x="http://example.com/production-lane/extra" ex:code="c">' \
+               "<ex:title>T</ex:title></ex:doubled>"
+      output = ProductionLaneParitySpec::Doubled.from_xml(source).to_xml
+
+      expect(output).to include('xmlns:ex="http://example.com/production-lane/doubled"',
+                                'xmlns:x="http://example.com/production-lane/extra"')
+    end
+
+    it "keeps a second prefix a default-namespace root bound its namespace to" do
+      source = '<doubled xmlns="http://example.com/production-lane/doubled" ' \
+               'xmlns:b="http://example.com/production-lane/doubled" code="c">' \
+               "<title>T</title></doubled>"
+      output = ProductionLaneParitySpec::Doubled.from_xml(source).to_xml
+
+      expect(output).to include('xmlns="http://example.com/production-lane/doubled"',
+                                'xmlns:b="http://example.com/production-lane/doubled"')
+    end
+  end
+
+  describe "parse and render contracts" do
+    it "declares the xsi prefix when a nil-marked element is rendered" do
+      output = ProductionLaneParitySpec::NilMarked.new(name: "a", note: nil).to_xml
+
+      expect(output).to include(
+        'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"', 'xsi:nil="true"'
+      )
+      expect { Lutaml::Xml.adapter.parse(output) }.not_to raise_error
+    end
+
+    it "raises on malformed input under strict: true" do
+      expect do
+        ProductionLaneParitySpec::StrictParsed.from_xml(
+          "<?xml version='1.0'?><strict>>malformed<<xml>", strict: true
+        )
+      end.to raise_error(Lutaml::Model::InvalidFormatError)
+    end
+
+    it "leaves a parsed instance pristine" do
+      parsed = ProductionLaneParitySpec::NilMarked.from_xml(
+        "<nil-marked><name>a</name></nil-marked>",
+      )
+      expect(parsed.mutated_after_parse?).to be(false)
+
+      parsed.name = "b"
+      expect(parsed.mutated_after_parse?).to be(true)
+    end
+
+    it "binds the runs of a singular content element split by an unmapped child" do
+      at_root = ProductionLaneParitySpec::UnmappedChildContent.from_xml(
+        "<unmapped-content>a<unknown/></unmapped-content>",
+      )
+      nested = ProductionLaneParitySpec::UnmappedHolder.from_xml(
+        "<holder><unmapped-content>one<unknown/>two</unmapped-content></holder>",
+      )
+      expect(at_root.content).to eq(["a"])
+      expect(nested.inner.content).to eq(["one", "two"])
+    end
   end
 
   describe "conversion caching" do

@@ -119,9 +119,7 @@ module Lutaml
             if instance.is_a?(::Lutaml::Model::Serialize) &&
                 instance.raw_schema_location &&
                 !instance.raw_schema_location.empty?
-              root.set_attribute(
-                "xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance"
-              )
+              ns_ctx.declare_xsi_on(root)
               root.set_attribute("xsi:schemaLocation",
                                  instance.raw_schema_location)
             end
@@ -161,6 +159,7 @@ module Lutaml
               @model_prefix = nil
               @forms = {}
               @hoisted = {}
+              @extra_declarations = []
               @declared = {}
               @unspellable = false
               mapping = plan[:mapping]
@@ -219,25 +218,33 @@ module Lutaml
                 @hoisted[model_uri] = ns_prefix
                 @forms[model_uri] = { prefix: ns_prefix, uri: model_uri }
               end
-              # Source declaration preservation (the interpretive
-              # writer's stored-plan merge): prefixes the parsed source
-              # declared are kept for URIs the document emits. The
-              # planner's class-analysis path has no stored-plan
-              # access, so the merge reads the instance's recorded plan
-              # directly.
+              # Source declaration preservation (the interpretive writer's
+              # stored-plan behavior): every namespace the parsed source
+              # declared on the root is declared again. The ones the
+              # planner recomputed keep the planner's spelling (format
+              # preservation); the rest ride along verbatim — an extra
+              # vocabulary the root declared, or the prefix a captured
+              # raw fragment spells. A default-namespace source that also
+              # bound a declared URI to a prefix keeps that second
+              # declaration (the doubly-defined root); a prefixed source
+              # does not (the interpretive merge skips it).
               stored = if instance.is_a?(::Lutaml::Model::Serialize)
                          instance.import_declaration_plan
                        end
               if stored.is_a?(Lutaml::Xml::DeclarationPlan) &&
                   stored.root_node.is_a?(
                     Lutaml::Xml::DeclarationPlan::ElementNode,
-                  ) && (ns_prefix.nil? || ns_prefix.empty?)
-                original_uris = stored.original_namespace_uris || {}
+                  )
+                prefixed_source = ns_prefix && !ns_prefix.empty?
                 stored.root_node.hoisted_declarations.each do |prefix, uri|
-                  effective_uri = original_uris[uri] || uri
-                  already = @hoisted.value?(effective_uri) ||
-                    @hoisted.value?(uri)
-                  @hoisted[prefix] = uri if already && !@hoisted.key?(prefix)
+                  if @hoisted.key?(uri)
+                    next if prefixed_source || prefix.nil? || @hoisted[uri] == prefix
+
+                    @extra_declarations << [prefix, uri]
+                  else
+                    @hoisted[uri] = prefix
+                    @forms[uri] = { prefix: prefix, uri: uri }
+                  end
                 end
               end
               collect(plan[:tree])
@@ -263,6 +270,19 @@ module Lutaml
 
             def unspellable?
               @unspellable
+            end
+
+            # The xsi prefix for a raw xsi:schemaLocation — declared once
+            # with the plan's other declarations (a parsed source's own
+            # declaration is kept above).
+            def declare_xsi_on(root)
+              uri = Lutaml::Xml::W3c::XsiNamespace.uri
+              return if @declared[uri]
+
+              root.add_namespace_definition(
+                Lutaml::Xml::W3c::XsiNamespace.prefix_default, uri
+              )
+              @declared[uri] = true
             end
 
             # Whether the root declares a default namespace — every
@@ -335,6 +355,13 @@ module Lutaml
                   @declared[uri] = true
                   root.add_namespace_definition(prefix, uri)
                 end
+              @extra_declarations.each do |prefix, uri|
+                next if uri.nil? || uri == XML_NAMESPACE_URI ||
+                  @declared[[prefix, uri]]
+
+                @declared[[prefix, uri]] = true
+                root.add_namespace_definition(prefix, uri)
+              end
             end
           end
 
@@ -765,6 +792,44 @@ module Lutaml
             RECONCILER.order_entry?(object)
           end
 
+          # Whether the parsed source declared anything the plan's own
+          # namespaces do not cover — an extra vocabulary on the root, or
+          # a second prefix for a declared namespace. The ops layout
+          # cannot spell those; the DOM lane re-declares them (the
+          # interpretive writer's stored-plan behavior).
+          def stored_declarations_uncovered?(plan, instance)
+            return false unless instance.is_a?(::Lutaml::Model::Serialize)
+
+            stored = instance.import_declaration_plan
+            return false unless stored.is_a?(Lutaml::Xml::DeclarationPlan) &&
+              stored.root_node.is_a?(Lutaml::Xml::DeclarationPlan::ElementNode)
+
+            declared = stored.root_node.hoisted_declarations
+            return false if declared.empty?
+
+            uris = declared_uris(plan)
+            declared.values.uniq.size != declared.size ||
+              declared.values.any? { |uri| !uris.include?(uri) }
+          end
+
+          # The namespace URIs the plan's emission declares on its root.
+          def declared_uris(plan)
+            plan[:declared_uris] ||= tree_uris(plan[:tree], {}).freeze
+          end
+
+          def tree_uris(tree, uris)
+            collect_uri = lambda do |ns|
+              uris[ns[:exact]] = true if ns.is_a?(::Hash) && ns[:exact]
+            end
+            collect_uri.call(tree[:ns])
+            (tree[:attributes] || []).each { |a| collect_uri.call(a[:ns]) }
+            (tree[:children] || []).each do |row|
+              collect_uri.call(row[:ns])
+              tree_uris(row[:plan], uris) if row[:plan]
+            end
+            uris
+          end
+
           # Whether an instance serializes through the ordered walk: an
           # ordered/mixed plan, or an instance carrying a programmatically
           # tracked element_order (the order-tracker pattern, lutaml-model
@@ -1048,7 +1113,10 @@ module Lutaml
                        xsi_nil: false)
             child = element.create_child(name)
             attrs&.each { |k, v| child[k.to_s] = v.to_s }
-            child.set_attribute("xsi:nil", "true") if xsi_nil
+            if xsi_nil
+              child.set_attribute("xsi:nil", "true")
+              declare_xsi_prefix(doc)
+            end
             # An uninitialized value rendered under its value_map is an
             # empty element (the interpretive serialize_value yields no
             # text for it).
@@ -1056,6 +1124,21 @@ module Lutaml
               append_text(child, value.to_s, doc, cdata: cdata)
             end
             child
+          end
+
+          # xsi:nil spells the xsi prefix: the document root declares it,
+          # as a parsed source's own declaration is kept (the stored
+          # plan re-emits it) — a constructed tree carries none.
+          def declare_xsi_prefix(doc)
+            root = doc.root
+            return unless root
+
+            prefix = Lutaml::Xml::W3c::XsiNamespace.prefix_default
+            return if root["xmlns:#{prefix}"] ||
+              root.namespace_definitions.any? { |ns| ns.prefix == prefix }
+
+            root.add_namespace_definition(prefix,
+                                          Lutaml::Xml::W3c::XsiNamespace.uri)
           end
 
           # A collection row's emission (the interpretive
@@ -1112,7 +1195,8 @@ module Lutaml
           # Shared with NativeEmission's gate: the order-entry predicate,
           # the render-policy placeholder and the coverage pre-check
           # decide what the ops lane cannot serve.
-          public :order_entry?, :ordered_walk?, :placeholder_for, :order_uncovered?
+          public :order_entry?, :ordered_walk?, :placeholder_for, :order_uncovered?,
+                 :stored_declarations_uncovered?
 
           # Whether a row's value reaches the output at all — the
           # interpretive should_skip_value? contract (RenderPolicy): an
