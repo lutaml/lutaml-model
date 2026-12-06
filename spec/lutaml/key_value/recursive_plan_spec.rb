@@ -268,39 +268,36 @@ RSpec.describe "recursive model graphs on the compiled KV plan" do
     end
 
     it "hydrates a chain carrying two children at every level, siblings in order" do
-      $stderr.puts "WIDE: hydrate start"
       node = RecursivePlanNode.from_hash(wide_chain(5_000))
-      $stderr.puts "WIDE: hydrate done"
 
       4_999.times do
         expect(node.children.map(&:name)).to eq(%w[a b])
         node = node.child
       end
       expect(node.children.map(&:name)).to eq(["sib"])
-      $stderr.puts "WIDE: hydrate asserted"
     end
 
-    it "emits that chain with the same siblings in order" do
-      $stderr.puts "WIDE: emit start"
-      node = RecursivePlanNode.from_hash(wide_chain(5_000))
-      $stderr.puts "WIDE: emit hydrated"
-      node = node.to_hash
-      $stderr.puts "WIDE: emit done"
+    it "emits a chain carrying two children at every level, siblings in order" do
+      node = RecursivePlanNode.from_hash(wide_chain(5_000)).to_hash
 
       4_999.times do
         expect(node["children"]).to eq([{ "name" => "a" }, { "name" => "b" }])
         node = node["child"]
       end
       expect(node).to eq("name" => "leaf", "children" => [{ "name" => "sib" }])
-      $stderr.puts "WIDE: emit asserted"
     end
 
     # The stdlib generator bounds nesting at 100 by default; the option is
-    # the caller's, and the emission itself is not frame-bound.
+    # the caller's, and the emission itself is not frame-bound. Past the
+    # default the generator recurses natively, about 800 bytes of machine
+    # stack per level: a 1 MB stack stops near 1,250 levels and an 8 MB
+    # one near 10,000, without a Ruby exception. Three times the default
+    # stays inside both by a wide margin.
     it "emits JSON past the stdlib generator's nesting default when asked to" do
-      json = RecursivePlanNode.from_hash(chain(5_000)).to_json(max_nesting: false)
+      json = RecursivePlanNode.from_hash(chain(300)).to_json(max_nesting: false)
 
       expect(json).to start_with('{"name":"n","child":{"name":"n","child":{')
+      expect(json.scan('{"name":"n","child":').length).to eq(299)
     end
 
     it "keeps the recursive path's shapes beside the plain nested rows" do
