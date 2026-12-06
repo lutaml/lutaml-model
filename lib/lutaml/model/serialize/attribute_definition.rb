@@ -200,6 +200,74 @@ module Lutaml
           # The names cache must go with the methods: the memoized
           # lookup answers stale names for removed methods otherwise.
           @state_defaults_names.clear
+          invalidate_content_scanner!
+        end
+
+        # The content scanner is compiled from the attribute set the
+        # state seeds are, so it is rebuilt whenever they are (#933).
+        def invalidate_content_scanner!
+          return unless @lutaml_content_scanners
+
+          @lutaml_content_scanners.each_value do |compiled|
+            remove_method(compiled) if method_defined?(compiled, false)
+          end
+          @lutaml_content_scanners.clear
+        end
+
+        # Compile (per class and register, on demand) the enumeration of
+        # an instance's content-bearing attributes (lutaml-model#1345):
+        # one inline read per declared attribute, in declaration order,
+        # yielding the name and value of each one that carries content.
+        # A class declares hundreds of attributes and an instance
+        # carries a few; the scan reads the stored state directly, so an
+        # unset collection stays at its shared sentinel — a reader would
+        # materialize an empty Array per unset collection, and a
+        # consumer reading every attribute did exactly that.
+        def lutaml_content_scanner_name!(register)
+          register_id = extract_register_id(register)
+          (@lutaml_content_scanners ||= {})[register_id] ||=
+            compile_lutaml_content_scanner!(register_id)
+        end
+
+        # The stored state carries content unless it is nil, the
+        # uninitialized marker, the lazy-collection sentinel, or an
+        # empty Array, String or Hash; `false` and `0` carry content.
+        CONTENT_TEST =
+          "!v.nil? && " \
+          "!v.equal?(Lutaml::Model::UninitializedClass.instance) && " \
+          "!v.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION) && " \
+          "!(v.is_a?(::Array) && v.empty?) && " \
+          "!(v.is_a?(::String) && v.empty?) && " \
+          "!(v.is_a?(::Hash) && v.empty?)"
+
+        def compile_lutaml_content_scanner!(register_id)
+          method_name = :"__lutaml_content_scan_#{register_id}"
+          lines = attributes(register_id).map do |name, attr|
+            # An enum materializes, a reference resolves and a derived
+            # attribute computes on read, and a punctuation name has no
+            # inline ivar form: those go through their readers, as any
+            # caller's read would. Everything else is stored state.
+            read = if attr.enum? || attr.derived? || attr.reference_type? ||
+                !name.to_s.match?(PLAIN_NAME)
+                     "v = public_send(#{name.inspect})"
+                   else
+                     "v = @#{name}"
+                   end
+            "#{read}\nyield #{name.inspect}, v if #{CONTENT_TEST}"
+          end
+          # class_eval interpolates, e.g.:
+          #   def __lutaml_content_scan_default
+          #     v = @id
+          #     yield :id, v if !v.nil? && ...
+          #     nil
+          #   end
+          class_eval(<<~RUBY, __FILE__, __LINE__ + 1) # rubocop:disable Style/DocumentDynamicEvalDefinition
+            def #{method_name}
+              #{lines.join("\n")}
+              nil
+            end
+          RUBY
+          method_name
         end
 
         def define_attribute_methods(attr, register = nil)
