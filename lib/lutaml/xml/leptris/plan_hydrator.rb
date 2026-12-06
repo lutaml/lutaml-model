@@ -31,8 +31,27 @@ module Lutaml
           #   :lazy is honored as :eager — the lazy variant pins the
           #   raw engine DOM, the retention the eager default exists
           #   to avoid)
-          def call(model_class, plan, value, parent: nil, node: nil,
-                   register: nil, declaration_plan_mode: :eager, intern: nil)
+          #
+          # The bridge context is scoped to the top-level hydration:
+          # nested calls share it, and it is released when the outermost
+          # call returns. Wrappers minted through it are registered in
+          # the context's wrapper table — strong on Ruby >= 4.0 and
+          # < 3.4 (Moxml::Context::WEAK_WRAPPERS) — and a wrapper keeps
+          # its native node, which keeps its document, which keeps every
+          # node. Memoized for the process, that table pinned each
+          # parsed document's whole tree for the life of the process
+          # (#1335). Released with the hydration, wrappers the model
+          # keeps stay alive through the model's own references.
+          def call(model_class, plan, value, **kwargs)
+            @bridge_depth = (@bridge_depth || 0) + 1
+            hydrate(model_class, plan, value, **kwargs)
+          ensure
+            @bridge_depth -= 1
+            @bridge_context = nil if @bridge_depth.zero?
+          end
+
+          def hydrate(model_class, plan, value, parent: nil, node: nil,
+                      register: nil, declaration_plan_mode: :eager, intern: nil)
             # The child model's declared lutaml_default_register takes
             # precedence over the ambient register — the same
             # resolve_for_child contract the interpretive path applies.
