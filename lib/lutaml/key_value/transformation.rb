@@ -72,6 +72,8 @@ module Lutaml
       autoload :ValueSerializer, "#{__dir__}/transformation/value_serializer"
       autoload :CollectionSerializer,
                "#{__dir__}/transformation/collection_serializer"
+      autoload :EmissionStack, "#{__dir__}/transformation/emission_stack"
+      include EmissionStack
 
       # Initialize serializers before calling super
       # This must happen before super calls freeze
@@ -104,6 +106,12 @@ module Lutaml
         # Pre-declared: the transformation is frozen after compile, and
         # the type-transformation memo mutates this hash in place.
         @lutaml_type_transformations = {}
+        # Same freeze discipline: the emission stack's per-rule memo and
+        # its own-mapping flag are set before compile freezes this.
+        @lutaml_emission_rules = {}.compare_by_identity
+        @lutaml_own_mapping = mapping_dsl.equal?(
+          model_class.mappings_for(format, extract_register_id(register)),
+        )
         @rule_compiler = RuleCompiler.new(
           model_class: model_class,
           register_id: register_id,
@@ -251,52 +259,6 @@ register = self.register)
       def valid_mapping?(rule, options)
         rule_compiler.valid_mapping?(rule, options)
       end
-
-      public
-
-      # Transform a model instance into KeyValueElement tree
-      #
-      # @param model_instance [Object] The model instance to transform
-      # @param options [Hash] Transformation options (supports :only, :except for filtering)
-      # @return [Lutaml::KeyValue::DataModel::Element] The root element
-      def transform(model_instance, options = {})
-        # For key-value formats, we typically don't have a named root
-        # Instead, we create an anonymous root that holds all attributes
-        # Hash-direct emission (TODO.perf 19): the output hash is built
-        # directly; the intermediate Element tree and its flatten are gone.
-        root = {}
-
-        # Apply each compiled rule (with filtering support). A
-        # when_attribute partition applies once for its whole key.
-        handled_groups = nil
-        compiled_rules.each do |rule|
-          # Check if this rule should be applied based on only/except options
-          next unless valid_mapping?(rule, options)
-
-          if @partitioned_rules && (group = @partitioned_rules[rule])
-            next if handled_groups&.include?(group)
-
-            (handled_groups ||= []) << group
-            apply_partition_group(root, group, model_instance, options)
-          else
-            apply_rule(root, rule, model_instance, options)
-          end
-        end
-
-        if @unmapped_attribute
-          extras = model_instance.public_send(@unmapped_attribute)
-          extras.each { |key, value| root[key] ||= value } if extras.is_a?(::Hash)
-        end
-
-        if ENV["DEBUG_KEYED_COLLECTION"]
-          puts "=== TRANSFORM COMPLETE ==="
-          puts "root: #{root.inspect}"
-        end
-
-        root
-      end
-
-      private
 
       # The rule's value on the instance, initializing an absent
       # delegate target like apply_rule does.
