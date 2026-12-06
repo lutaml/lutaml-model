@@ -117,6 +117,7 @@ module Lutaml
     # Error classes (defined in error/ but under Lutaml::Model namespace)
     autoload :InvalidFormatError, "#{__dir__}/model/error/invalid_format_error"
     autoload :InvalidValueError, "#{__dir__}/model/error/invalid_value_error"
+    autoload :CyclicModelError, "#{__dir__}/model/error/cyclic_model_error"
     autoload :InvalidAttributeTypeError,
              "#{__dir__}/model/error/invalid_attribute_type_error"
     autoload :LiquidNotEnabledError,

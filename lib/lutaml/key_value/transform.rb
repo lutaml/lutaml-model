@@ -606,6 +606,16 @@ child_mappings)
           frame.begin_pending(i, items,
                               self.class.cached_transform(row[3], row[5]),
                               row[4], row[5])
+          unless frame.pending_remaining?
+            # An empty collection has no document to request — the row is
+            # complete as the empty Array. Requesting read "no document"
+            # as an uncovered shape and sent the whole document down the
+            # recursive walk (#1303: a chain carrying a collection at
+            # every level then overflowed the VM stack on hydration).
+            frame.complete_pending!
+            i += 1
+            next
+          end
           return request_child(frame)
         end
         frame.index = i

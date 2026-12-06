@@ -62,6 +62,29 @@ class RecursivePlanOuter < Lutaml::Model::Serializable
   end
 end
 
+# A holder whose rows cover the shapes the emission stack leaves to the
+# recursive path beside the plain nested ones it takes.
+class RecursivePlanShapes < Lutaml::Model::Serializable
+  attribute :name, :string
+  attribute :child, RecursivePlanNode
+  attribute :children, RecursivePlanNode, collection: true,
+                                          initialize_empty: true
+  attribute :notes, :string, collection: true
+  attribute :label, :string
+
+  key_value do
+    map "name", to: :name
+    map "child", to: :child, render_nil: true
+    map "children", to: :children
+    map "notes", to: :notes, value_map: { to: { empty: :nil } }
+    map "label", to: :label, with: { to: :label_to }
+  end
+
+  def label_to(_model, doc)
+    doc["label"] = "custom"
+  end
+end
+
 RSpec.describe "recursive model graphs on the compiled KV plan" do
   def plan_for(klass)
     Lutaml::KeyValue::Transform.kv_group_plan(klass, :hash, :default)
@@ -159,5 +182,126 @@ RSpec.describe "recursive model graphs on the compiled KV plan" do
     doc = { "name" => "root", "child" => { "name" => "c" } }
     expect(RecursivePlanNode.from_hash(doc).child.name).to eq("c")
     expect(RecursivePlanNode.from_hash({ "name" => "root" }).child).to be_nil
+  end
+
+  # lutaml-model#1303: a present empty collection left its row pending
+  # with no document to request, which the frame step read as an uncovered
+  # shape — the whole document went down the recursive walk.
+  it "hydrates a chain carrying a collection at every level past the VM stack depth" do
+    doc = { "name" => "leaf", "children" => [] }
+    (10_000 - 1).times do
+      doc = { "name" => "n", "child" => doc, "children" => [{ "name" => "sib" }] }
+    end
+    node = RecursivePlanNode.from_hash(doc)
+
+    depth = 0
+    while node.child
+      expect(node.children.map(&:name)).to eq(["sib"]) if depth.zero?
+      node = node.child
+      depth += 1
+    end
+    expect(depth).to eq(9_999)
+  end
+
+  # lutaml-model#1303: emission runs over an explicit frame stack, the
+  # mirror of the hydration's group build — a nested model's container is
+  # inserted at its rule's position and a child frame fills it. A model
+  # that hydrates emits; emission depth is bound by the heap, not the VM
+  # stack.
+  describe "emission on the frame stack" do
+    it "refuses a cyclic graph by name, where the recursion overflowed the stack" do
+      direct = RecursivePlanNode.new(name: "a")
+      direct.child = direct
+      indirect = RecursivePlanNode.new(name: "b")
+      indirect.child = RecursivePlanNode.new(name: "c", child: indirect)
+
+      [direct, indirect].each do |node|
+        expect { node.to_hash }
+          .to raise_error(Lutaml::Model::CyclicModelError, /reachable from itself/)
+      end
+    end
+
+    it "emits an instance shared between two positions, which is not a cycle" do
+      shared = RecursivePlanNode.new(name: "s")
+      node = RecursivePlanNode.new(name: "r", children: [shared, shared],
+                                   child: shared)
+
+      expect(node.to_hash).to eq(
+        "name" => "r", "child" => { "name" => "s" },
+        "children" => [{ "name" => "s" }, { "name" => "s" }]
+      )
+    end
+
+    it "emits a self-referencing tree past the VM stack depth" do
+      node = RecursivePlanNode.from_hash(chain(20_000)).to_hash
+
+      depth = 0
+      while node["child"]
+        node = node["child"]
+        depth += 1
+      end
+      expect(depth).to eq(19_999)
+      expect(node).to eq("name" => "leaf")
+    end
+
+    it "emits a mutually recursive graph past the VM stack depth" do
+      hash = RecursivePlanBranch.from_hash(thicket(10_000)).to_hash
+
+      depth = 0
+      while (twig = (hash["twigs"] || []).first) && twig["branch"]
+        hash = twig["branch"]
+        depth += 1
+      end
+      expect(depth).to eq(9_999)
+      expect(hash).to eq("name" => "leaf")
+    end
+
+    it "emits a chain carrying a collection at every level, siblings in order" do
+      doc = { "name" => "leaf", "children" => [{ "name" => "sib" }] }
+      (5_000 - 1).times do
+        doc = { "name" => "n", "child" => doc,
+                "children" => [{ "name" => "a" }, { "name" => "b" }] }
+      end
+      node = RecursivePlanNode.from_hash(doc).to_hash
+
+      4_999.times do
+        expect(node["children"]).to eq([{ "name" => "a" }, { "name" => "b" }])
+        node = node["child"]
+      end
+      expect(node).to eq("name" => "leaf", "children" => [{ "name" => "sib" }])
+    end
+
+    # The stdlib generator bounds nesting at 100 by default; the option is
+    # the caller's, and the emission itself is not frame-bound.
+    it "emits JSON past the stdlib generator's nesting default when asked to" do
+      json = RecursivePlanNode.from_hash(chain(5_000)).to_json(max_nesting: false)
+
+      expect(json).to start_with('{"name":"n","child":{"name":"n","child":{')
+    end
+
+    it "keeps the recursive path's shapes beside the plain nested rows" do
+      empty_child = RecursivePlanShapes.new(name: "x", child: RecursivePlanNode.new,
+                                            children: [], notes: [])
+      expect(empty_child.to_hash).to eq("name" => "x", "notes" => nil, "label" => "custom")
+
+      nil_child = RecursivePlanShapes.new(name: "x", notes: ["n"])
+      expect(nil_child.to_hash).to eq(
+        "name" => "x", "child" => nil, "notes" => ["n"], "label" => "custom",
+      )
+
+      nested = RecursivePlanShapes.new(
+        name: "x",
+        child: RecursivePlanNode.new(name: "c", child: RecursivePlanNode.new(name: "d")),
+        children: [RecursivePlanNode.new(name: "s1"), RecursivePlanNode.new(name: "s2")],
+        notes: %w[a b],
+      )
+      expect(nested.to_hash).to eq(
+        "name" => "x",
+        "child" => { "name" => "c", "child" => { "name" => "d" } },
+        "children" => [{ "name" => "s1" }, { "name" => "s2" }],
+        "notes" => %w[a b],
+        "label" => "custom",
+      )
+    end
   end
 end
