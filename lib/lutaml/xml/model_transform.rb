@@ -12,6 +12,10 @@ module Lutaml
     # - Used by model's serialization pipeline via Transform.for(:xml)
     #
     class ModelTransform < ::Lutaml::Model::Transform
+      # The child-name set of a childless element: names nothing, so
+      # every named rule is unmatched there (see apply_xml_mapping).
+      EMPTY_CHILD_NAMES = Set.new.freeze
+
       # Per (model class, register): compiled records for the mapping
       # rules — attribute, derived/valid flags, and #765 group-skip —
       # keyed on the mapping's finalize version so late changes rebuild.
@@ -330,18 +334,42 @@ module Lutaml
         child_names_set = nil
         if doc.is_a?(::Lutaml::Xml::XmlElement) || doc.is_a?(::Lutaml::Xml::Document)
           ec = doc.element_children
-          unless ec.empty?
-            child_names_set = Set.new
-            ec.each do |child|
-              child_names_set.add(child.namespaced_name)
-              child_names_set.add(child.unprefixed_name)
-              # URI-qualified spelling: prefix-independent exact matching
-              # against the rule's URI-form namespaced name — derived
-              # models bind per schema unit while instances spell
-              # arbitrary prefixes (#1212).
-              if (c_uri = child.namespace_uri)
-                child_names_set.add("#{c_uri}:#{child.unprefixed_name}")
-              end
+          # A childless element names no child: its named element rules
+          # are all unmatched, and replay them like any other element's
+          # (an empty set keeps the fast-skip and replay branches open).
+          child_names_set = if ec.empty?
+                              EMPTY_CHILD_NAMES
+                            else
+                              Set.new
+                            end
+          ec.each do |child|
+            child_names_set.add(child.namespaced_name)
+            child_names_set.add(child.unprefixed_name)
+            # URI-qualified spelling: prefix-independent exact matching
+            # against the rule's URI-form namespaced name — derived
+            # models bind per schema unit while instances spell
+            # arbitrary prefixes (#1212).
+            if (c_uri = child.namespace_uri)
+              child_names_set.add("#{c_uri}:#{child.unprefixed_name}")
+            end
+          end
+        end
+
+        # An attribute rule can only match an attribute whose local name
+        # one of its spellings names: the exact-name, URI-resolved and
+        # lenient local-name lookups all key on it. Classes declare
+        # hundreds of attributes and instances carry a few (the MathML
+        # token classes declare ~280 and set one or two), so the
+        # unmatched majority is replayed without its lookup machinery
+        # (lutaml-model#1333).
+        attribute_local_names = nil
+        if doc.is_a?(::Lutaml::Xml::XmlElement) || doc.is_a?(::Lutaml::Xml::Document)
+          el = doc.is_a?(::Lutaml::Xml::XmlElement) ? doc : doc.root
+          if el.is_a?(::Lutaml::Xml::XmlElement)
+            attribute_local_names = []
+            el.attributes.each_value do |xml_attr|
+              attribute_local_names << xml_attr.name
+              xml_attr.local_names.each { |n| attribute_local_names << n }
             end
           end
         end
@@ -375,9 +403,9 @@ module Lutaml
 
           # #903/#922: replay-or-drop unmatched rules; never clobber
           # a mid-parse custom-writer assignment.
-          next if replay_unmatched_rule(child_names_set, record, rule,
-                                        instance, defaults_used,
-                                        xml_mapping)
+          next if replay_unmatched_rule(child_names_set,
+                                        attribute_local_names, record,
+                                        rule, instance, defaults_used)
 
           rule_to = rule.to
 
@@ -957,9 +985,14 @@ _effective_register)
         Lutaml::Xml::HtmlEntities.decode(value)
       end
 
+      # unmatched_kind: :attribute / :element for a replayable rule
+      # (nil otherwise); unmatched_name: a replayable rule's own wire
+      # name, so the per-element presence test needs no block.
       Record = Struct.new(:attr, :derived, :group_skip, :valid,
                           :unmatched_mode, :replay_writer,
-                          :unmatched_names, :raw_reader)
+                          :unmatched_names, :raw_reader,
+                          :unmatched_local, :unmatched_kind,
+                          :unmatched_name)
 
       def compiled_rule_records(model_class, register, grouped_plain_rules)
         return {}.compare_by_identity unless model_class.include?(Lutaml::Model::Serialize)
@@ -990,10 +1023,14 @@ _effective_register)
           # :write_nil (setter write + flag churn) or :drop (nothing).
           # Everything else -- defaults, aliases, custom from:,
           # delegates, when_attribute dispatch, transformers, value
-          # maps beyond those two -- keeps its visit.
+          # maps beyond those two -- keeps its visit. So does every rule
+          # the name test cannot classify: content and raw mappings,
+          # name-less rules, the catch-all.
           unmatched_mode = nil
           replay_writer = nil
-          if attr && !attr.derived? &&
+          if attr && !attr.derived? && rule.name &&
+              !rule.content_mapping? && !rule.raw_mapping? &&
+              !mapping.any_element_rule.equal?(rule) &&
               !rule.render_default && !rule.multiple_mappings? &&
               !rule.has_custom_method_for_deserialization? &&
               !rule.delegate &&
@@ -1034,6 +1071,15 @@ _effective_register)
                             else
                               [rule.name.to_s]
                             end
+          # An attribute rule's local name — the part every spelling it
+          # resolves to shares, and the key the element's attribute
+          # names are tested against.
+          unmatched_local = nil
+          if rule.attribute? && !rule.multiple_mappings?
+            rule_name = rule.name.to_s
+            colon = rule_name.rindex(":")
+            unmatched_local = colon ? rule_name[(colon + 1)..] : rule_name
+          end
           if unmatched_mode == :write_nil
             replay_writer =
               rule.class.parsed_assign_writer(model_class, rule.to)
@@ -1057,6 +1103,9 @@ _effective_register)
                 rule.to.to_s.match?(/\A[a-zA-Z_][a-zA-Z0-9_]*\z/)
               :"__lutaml_raw_#{rule.to}"
             end,
+            unmatched_local,
+            unmatched_mode && rule.attribute? ? :attribute : nil,
+            rule.name.to_s,
           )
         end
         entry = Struct.new(:version, :records).new(version, records)
@@ -1774,20 +1823,32 @@ effective_register = lutaml_register)
           raw.equal?(::Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
       end
 
-      def replay_unmatched_rule(child_names_set, record, rule, instance,
-                                defaults_used, xml_mapping)
-        return false unless child_names_set && record
+      def replay_unmatched_rule(child_names_set, attribute_local_names,
+                                record, rule, instance, defaults_used)
+        return false unless record
 
         mode = record.unmatched_mode
         return false unless mode
-        return false if rule.attribute? || rule.content_mapping? ||
-          rule.raw_mapping? || !rule.name ||
-          xml_mapping.any_element_rule.equal?(rule)
 
-        matched = record.unmatched_names.any? do |n|
-          child_names_set.include?(n)
+        # Attribute rules name the element's attributes, element rules
+        # its children; an unmatched rule of either kind has the same
+        # two endings (lutaml-model#1333).
+        if record.unmatched_kind
+          return false unless attribute_local_names
+
+          return false if attribute_local_names.include?(record.unmatched_name) ||
+            attribute_local_names.include?(record.unmatched_local)
+        else
+          return false unless child_names_set
+
+          names = record.unmatched_names
+          matched = if names.size == 1
+                      child_names_set.include?(names.first)
+                    else
+                      names.any? { |n| child_names_set.include?(n) }
+                    end
+          return false if matched
         end
-        return false if matched
 
         return true if mode == :drop
 
@@ -1813,8 +1874,8 @@ effective_register = lutaml_register)
         return true unless raw_initialized?(record, instance)
 
         defaults_used << rule_to
+        # The parsed writer marks the attribute set itself.
         instance.public_send(record.replay_writer, nil)
-        instance.value_set_for(rule_to)
         true
       end
 
