@@ -98,6 +98,16 @@ TIP: For XML round-trips, consider using `Nokogiri::XML::Builder` to canonicaliz
 
 **Solution:** Add `require 'lutaml/model'` at the entry point of your gem or application, typically in `lib/your_gem.rb`.
 
+== A deeply nested model fails with a stack overflow
+
+**Symptom:** `SystemStackError` (`stack level too deep`) is raised while a model with many levels of nested models is hydrated or emitted, or a model graph that contains a cycle overflows the stack as well.
+
+**Cause:** Hydration and emission once recursed once per nesting level, so the depth of a document was bound by the VM stack at about a thousand levels.
+
+**Solution:** Both directions run on explicit frame stacks, so the depth of `from_hash` and `to_hash` is bound by memory rather than by the stack. A model that is reachable from itself has no finite serialized form and is refused by name with `Lutaml::Model::CyclicModelError` instead of overflowing the stack or looping.
+
+The text writers of the standard library keep their own limits, and the options passed to `to_json` and `to_yaml` are theirs. JSON refuses nesting beyond 100 levels with `JSON::NestingError` unless `max_nesting: false` is passed; the generator then recurses natively at about 800 bytes of machine stack per level, which comes to roughly 1,250 levels on a 1 MB machine stack and roughly 10,000 levels on the 8 MB default of Linux and macOS, and the overflow is not raised as a Ruby exception. Psych's YAML writer recurses in Ruby and raises `SystemStackError` itself, at about five thousand levels on a 1 MB machine stack. A document deeper than these budgets is emitted as `to_hash` and written by a writer that does not recurse.
+
 == More help
 
 * link:https://github.com/lutaml/lutaml-model/issues[Report issues on GitHub]
