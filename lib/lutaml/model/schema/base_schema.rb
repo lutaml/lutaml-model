@@ -67,7 +67,7 @@ module Lutaml
         def generate_polymorphic_definitions(attr)
           return {} unless polymorphic?(attr)
 
-          attr.options[:polymorphic].each_with_object({}) do |child, result|
+          attr.polymorphic_entries.each_with_object({}) do |child, result|
             result.merge!(generate_definitions(child))
           end
         end

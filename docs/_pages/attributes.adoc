@@ -319,6 +319,17 @@ end
 The `polymorphic` option is an array of polymorphic subclasses that the
 attribute can accept.
 
+An entry may be the subclass itself or its type name, the lazy form a String
+attribute type takes: `polymorphic: ["Circle", "Square"]` written inside the
+namespace that declares the two classes. A name resolves at first use, never
+at declaration, through the registries and then under the namespace of the
+class that declares the attribute, so `"Circle"` and `"Shapes::Circle"` name
+the same class. A name that nothing resolves matches nothing.
+
+Validation restricts model instances to the listed subclasses. An instance of
+the declared superclass itself is admitted: it is what deserialization
+produces where no mapping-level class map dispatches to a subclass.
+
 These options enable the following scenarios.
 
 * If the polymorphic attribute is to only contain instances of the

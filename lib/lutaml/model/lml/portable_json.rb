@@ -82,10 +82,11 @@ module Lutaml
 
           native = begin
             ::JSON.parse(instance.to_json)
-          rescue ::JSON::JSONError, ::SystemStackError => e
+          rescue ::JSON::JSONError, ::SystemStackError, Lutaml::Model::CyclicModelError => e
             # NaN/Infinity, a duplicate hash key, nesting past the json
-            # gem's limit of 100, or a model graph too deep (or cyclic)
-            # for native to_json: no native output, so no portable output.
+            # gem's limit of 100, or a model graph cyclic (refused by
+            # name) or too deep for the recursive shapes (by stack): no
+            # native output, so no portable output.
             raise RejectedError.new(:not_serializable, instance.class.name,
                                     "no portable wire form: native JSON output failed (#{e.class}: " \
                                     "#{e.message.to_s[0, 200]})")
