@@ -136,7 +136,13 @@ module Lutaml
             # sequence models record them: the ordered walk replays
             # them, and sequence validation reads the element names in
             # document order (without the record it silently passes).
-            if node && (plan[:ordered] || plan[:sequence]) &&
+            # Content-bearing models record them too (#1355): the
+            # interpretive lane fills element_order for every instance
+            # it builds, so a content run's text sits in the record the
+            # document-order consumers walk — a plan-hydrated one that
+            # skipped it lost its text to the declared-order fallback.
+            if node && (plan[:ordered] || plan[:sequence] ||
+                        plan[:records_order]) &&
                 Lutaml::Model::Config.instance.element_order_tracking
               instance.element_order = PlanOrder.build(node, intern)
             end

@@ -42,6 +42,49 @@ module CyclePointPlan
   end
 end
 
+# A content-bearing model under a cycle point: the interpretive lane
+# fills element_order for every instance it builds, so the content
+# run's text sits in the record document-order consumers walk. The
+# plan lane skipped the record for models that are neither ordered nor
+# sequence (a singular content attribute is no mixed mapping), and
+# such a run was lost to the declared-order fallback.
+module CyclePointOrder
+  class Xref < Lutaml::Model::Serializable
+    attribute :rid, :string
+    attribute :value, :string
+
+    xml do
+      element "xref"
+      map_attribute "rid", to: :rid
+      map_content to: :value
+    end
+  end
+
+  class Para < Lutaml::Model::Serializable
+    attribute :runs, :string, collection: true
+    attribute :xref, CyclePointOrder::Xref
+
+    xml do
+      element "p"
+      mixed_content
+      map_content to: :runs
+      map_element "xref", to: :xref
+    end
+  end
+
+  class Section < Lutaml::Model::Serializable
+    attribute :paragraphs, CyclePointOrder::Para, collection: true
+    attribute :section, CyclePointOrder::Section, collection: true
+
+    xml do
+      element "sec"
+      ordered
+      map_element "p", to: :paragraphs
+      map_element "sec", to: :section
+    end
+  end
+end
+
 RSpec.describe "cycle-point rows on the plan lane (#1355)" do
   let(:xml) do
     <<~XML
@@ -87,5 +130,24 @@ RSpec.describe "cycle-point rows on the plan lane (#1355)" do
     expect(node.child.parent.name).to eq("q")
     expect(node.child.parent.child).to be_nil
     expect(node.to_xml).to include('name="q"')
+  end
+
+  it "records element_order for a content-bearing model the cycle point hydrates natively" do
+    doc = '<sec><p>Defines <xref rid="s2">clause 2</xref> terms.</p>' \
+          '<sec><p>nested text</p></sec></sec>'
+    plan_lane = CyclePointOrder::Section.from_xml(doc)
+    walk_lane = Lutaml::Model::Config.with_adapter(xml: :nokogiri) do
+      CyclePointOrder::Section.from_xml(doc)
+    end
+
+    inner = plan_lane.paragraphs.first.xref
+    expect(inner.value).to eq("clause 2")
+    expect(inner.element_order.map(&:node_type)).to eq([:text])
+    expect(inner.element_order.first.text_content).to eq("clause 2")
+    expect(plan_lane.element_order.map(&:node_type))
+      .to eq(walk_lane.element_order.map(&:node_type))
+    expect(inner.element_order.map(&:node_type))
+      .to eq(walk_lane.paragraphs.first.xref
+        .element_order.map(&:node_type))
   end
 end
