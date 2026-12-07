@@ -20,19 +20,26 @@ module Lutaml
       end
 
       # Check if this attribute is a collection
-      # Performance: Memoized to avoid repeated hash lookups
+      # Performance: Memoized to avoid repeated hash lookups — the `||=`
+      # idiom recomputed this for every non-collection (false is falsy),
+      # which is most attributes on a parse (attribute.rb#process_options!
+      # clears the memo when restrict rewrites the options).
       #
       # @return [Boolean] true if attribute is a collection
       def collection?
-        @collection ||= collection || false
+        @collection = collection ? true : false unless defined?(@collection)
+
+        @collection
       end
 
       # Check if this attribute is a singular (non-collection) value
-      # Performance: Memoized
+      # Performance: Memoized, as above — a collection recomputed this.
       #
       # @return [Boolean] true if attribute is not a collection
       def singular?
-        @singular ||= !collection?
+        @singular = !collection? unless defined?(@singular)
+
+        @singular
       end
 
       # Get the collection class to use for this attribute
