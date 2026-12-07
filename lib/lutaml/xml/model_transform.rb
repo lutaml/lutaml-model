@@ -16,6 +16,11 @@ module Lutaml
       # every named rule is unmatched there (see apply_xml_mapping).
       EMPTY_CHILD_NAMES = Set.new.freeze
 
+      # Fiber-local pool of the per-element rule visit lists (see
+      # rule_visit_list): one Array per nesting level, none allocated
+      # per element.
+      RULE_VISIT_POOL = :lutaml_xml_rule_visit_pool
+
       # Per (model class, register): compiled records for the mapping
       # rules — attribute, derived/valid flags, and #765 group-skip —
       # keyed on the mapping's finalize version so late changes rebuild.
@@ -405,15 +410,20 @@ module Lutaml
         # one compiled seed after the loop; otherwise every rule is
         # visited and replays itself.
         # lutaml-model#1333: with a dispatch for this class, the element
-        # visits only the rules its own names select (plus the ones
-        # every element visits), and the unvisited rules' replays are
-        # one compiled seed after the loop; otherwise every rule is
-        # visited and replays itself.
-        indexed = records && rule_visit_list(instance, effective_register,
-                                             base_rules, mappings,
-                                             child_names_set,
-                                             attribute_local_names)
-        (indexed ? indexed[0].map { |index| mappings[index] } : mappings).each do |rule|
+        # visits only the rule positions its own names select (plus the
+        # ones every element visits), and the unvisited rules' replays
+        # are one compiled seed after the loop; otherwise every position
+        # is visited and replays itself. One loop over positions: no
+        # list is built per element — the visit list is a pooled Array.
+        dispatch = records && rule_dispatch(instance.class, effective_register)
+        visit = dispatch && rule_visit_list(dispatch, base_rules, mappings,
+                                           child_names_set,
+                                           attribute_local_names)
+        indexed = !visit.nil?
+        position = -1
+        count = visit ? visit.size : mappings.size
+        while (position += 1) < count
+          rule = visit ? mappings[visit[position]] : mappings[position]
           record = records&.[](rule)
 
           # #903/#922: replay-or-drop unmatched rules; never clobber
@@ -564,8 +574,12 @@ module Lutaml
         end
 
         # The unvisited replayable scalar rules end at nil here, where
-        # each of their replays wrote it.
-        instance.public_send(indexed[1].nil_seed, indexed[0]) if indexed
+        # each of their replays wrote it. An exception above drops the
+        # pooled list; the next element takes another.
+        if visit
+          instance.public_send(dispatch.nil_seed, visit)
+          release_visit(visit)
+        end
 
         defaults_used.each do |attr_name|
           instance.using_default_for(attr_name)
@@ -1106,6 +1120,7 @@ _effective_register)
             "unless visit.include?(#{index})"
         end
         model_class.class_eval(<<~RUBY, __FILE__, __LINE__ + 1) # rubocop:disable Style/DocumentDynamicEvalDefinition
+          # frozen_string_literal: true
           def #{method_name}(visit)
             #{lines.join("\n")}
             nil
@@ -1248,33 +1263,40 @@ _effective_register)
         RULE_RECORDS[model_class.object_id]&.[](register)&.dispatch # rubocop:disable Lint/HashCompareByIdentity
       end
 
-      # The rules this element visits, as rule indexes in rule order —
-      # or nil, when the element has to take the per-rule path: no
-      # child or attribute names to match against (not an element), or
-      # a mapping other than the class's own for the register (an
-      # explicit `mappings:` option, whose rules the dispatch was not
-      # built from).
-      def rule_visit_list(instance, register, base_rules, rules,
-                          child_names_set, attribute_local_names)
+      # The rule positions this element visits, or nil when the element
+      # has to take the per-rule path: no child or attribute names to
+      # match against (not an element), or a mapping other than the
+      # class's own for the register (an explicit `mappings:` option,
+      # whose rules the dispatch was not built from).
+      #
+      # The list is a pooled Array, cleared and returned by the caller:
+      # one per nesting level, none allocated per element. Every rule of
+      # an eligible class writes its own attribute, so the visit order
+      # is free and the list needs no sort; a rule two spellings select
+      # is visited once.
+      def rule_visit_list(dispatch, base_rules, rules, child_names_set,
+                          attribute_local_names)
         return nil unless child_names_set && attribute_local_names
+        return nil unless dispatch.eligible && dispatch.rules.equal?(base_rules)
 
-        dispatch = rule_dispatch(instance.class, register)
-        return nil unless dispatch&.eligible && dispatch.rules.equal?(base_rules)
-
-        visit = dispatch.always_visited.dup
+        visit = (Thread.current[RULE_VISIT_POOL] ||= []).pop || []
+        visit.concat(dispatch.always_visited)
         child_names_set.each do |name|
           hits = dispatch.name_index[name]
-          visit.concat(hits) if hits
+          hits&.each { |index| visit << index unless visit.include?(index) }
         end
         attribute_local_names.each do |name|
           hits = dispatch.attribute_index[name]
-          visit.concat(hits) if hits
+          hits&.each { |index| visit << index unless visit.include?(index) }
         end
-        visit.sort!
-        visit.uniq!
         # The catch-all rides after the mapping's own rules.
         visit << base_rules.size if rules.size > base_rules.size
-        [visit, dispatch]
+        visit
+      end
+
+      def release_visit(visit)
+        visit.clear
+        (Thread.current[RULE_VISIT_POOL] ||= []).push(visit)
       end
 
       def attribute_for_rule_static(model_class, rule, register)
