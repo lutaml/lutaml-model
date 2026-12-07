@@ -102,11 +102,14 @@ RSpec.describe "Leptris custom Collection consolidation" do
           Lutaml::Model::Config.default_register,
         )
         expect(plan).not_to be_nil # Do not silently test an interpretive fallback.
-        allow(Lutaml::Xml::Leptris::PlanHydrator).to receive(:call).and_call_original
+        allow(Lutaml::Xml::Leptris::PlanHydrator).to receive(:hydrate).and_call_original
       end
       document = LeptrisConsolidationSpec::Document.from_xml(xml)
       if fast
-        expect(Lutaml::Xml::Leptris::PlanHydrator).to have_received(:call)
+        # Nested hydrations bypass the root entry point (root-only
+        # declaration recording, #1355) — the child plan's own hydrate
+        # is the fast lane's native path.
+        expect(Lutaml::Xml::Leptris::PlanHydrator).to have_received(:hydrate)
           .with(LeptrisConsolidationSpec::Bibdata, anything, anything, any_args)
       end
       titles = document.bibdata.titles
