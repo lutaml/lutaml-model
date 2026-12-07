@@ -543,6 +543,14 @@ module Lutaml
                   # anything else (uninitialized).
                   bound = mapped_empty_value(rule)
                   assign(kwargs, delegates, delegate, rule, attr, bound) unless bound == :skip
+                elsif runs.empty? && rule.value_map(:from)[:empty] == :empty
+                  # The same raw "" for a collection content attribute,
+                  # as one run: the interpretive walk binds [""] for an
+                  # empty element (<link/>, <p></p>), which serializes
+                  # as an open/close pair — the plan lane bound [] and
+                  # serialized the self-closing form. One answer on both
+                  # lanes (#1355).
+                  assign(kwargs, delegates, delegate, rule, attr, [""])
                 else
                   assign(kwargs, delegates, delegate, rule, attr, runs)
                 end

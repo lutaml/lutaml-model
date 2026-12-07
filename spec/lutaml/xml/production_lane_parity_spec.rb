@@ -1015,6 +1015,31 @@ RSpec.describe "production-lane parity" do
       expect(at_root.content).to eq(["a"])
       expect(nested.inner.content).to eq(["one", "two"])
     end
+
+    # lutaml-model#1355: an empty element's collection content binds one
+    # empty run on the plan lane too, as the interpretive walk does, and
+    # the run is left as an empty text node — the plan lane bound [] and
+    # spelled the element self-closing where the walk wrote the
+    # open/close pair (<link/>, <p></p>).
+    it "binds an empty element's collection content as one empty run on either lane" do
+      model = Class.new(Lutaml::Model::Serializable) do
+        attribute :runs, :string, collection: true
+
+        xml do
+          element "empty-content"
+          map_content to: :runs
+        end
+      end
+      ["<empty-content></empty-content>", "<empty-content/>"].each do |xml|
+        plan = model.from_xml(xml)
+        walk = Lutaml::Model::Config.with_adapter(xml: :nokogiri) { model.from_xml(xml) }
+
+        expect(plan.runs).to eq([""])
+        expect(walk.runs).to eq([""])
+        expect(plan.to_xml).to eq("<empty-content></empty-content>")
+        expect(plan.to_xml).to eq(walk.to_xml)
+      end
+    end
   end
 
   describe "conversion caching" do
