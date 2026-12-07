@@ -629,110 +629,105 @@ module Lutaml
           plan = instantiate_plan(register_id)
           pairs = instantiate_attr_pairs(register_id)
           given = 0
-          # A class of plain attributes (see instantiate_plain_attribute?)
-          # touches only the caller's keys here, in declaration order,
-          # and seeds the absent rest in one compiled pass below; any
-          # other class walks every pair as before. Walking every pair
-          # was a raw read, a default lookup and a writer call per
-          # declared attribute per instance (#1333).
-          selected = pairs
           if plan.seed
-            todo = nil
-            attrs.each_key do |key|
+            # A class of plain attributes: the caller's keys through their
+            # writers, the absent rest in one compiled seed below. The
+            # DSL's setters each touch their own attribute, so the order
+            # of the keys is free, and nothing is built per instance —
+            # the walk this replaces cost a raw read, a default lookup
+            # and a writer call per declared attribute (#1333).
+            attrs.each do |key, value|
               index = plan.index[key]
               next unless index
 
-              (todo ||= []) << index
-            end
-            if todo
-              todo.sort!
-              todo.uniq!
-              given = todo.size
-              selected = todo.map { |index| pairs[index] }
-            else
-              selected = EMPTY_INSTANTIATE
-            end
-          end
-          selected.each do |name, attr, str_name|
-            next if attr.derived?
+              name = pairs[index][0]
+              # Both spellings of one key: the symbol is the key, as in
+              # the walk.
+              next if key.is_a?(String) && attrs.key?(name)
 
-            # Symbol keys hit directly (native-extension callers);
-            # string keys fall back with one allocated name.
-            key = if attrs.key?(name)
-                    name
-                  elsif attrs.key?(str_name)
-                    str_name
-                  end
-            if key
-              # The seed path counted its keys above, off the indexes.
-              given += 1 unless plan.seed
-              instance.public_send(writers[name], attrs[key])
-            elsif plan.seed
-              # A plain attribute, absent: ended by the seed below.
-              next
-            else
-              # Absent keys seed their default explicitly, mirroring
-              # initialize_attributes: every mapped attribute ends up
-              # set (nil when no default), never left as the
-              # uninitialized sentinel — readers and formatters touch
-              # absent attributes freely.
-              #
-              # lutaml-model#922: unless a custom writer already
-              # populated it. An earlier kwarg's writer may have
-              # assigned this attribute as a side effect (relaton's ICS
-              # populates <text> from the Isoics dataset inside code=);
-              # the raw state is the truth — still at its initialized
-              # marker (sentinel / lazy collection) means unset, and
-              # only then is the default seeded. The writer's own
-              # value_set_for (inside the compiled writer) already
-              # marked it set, so it renders.
-              raw = instance.public_send(raw_readers[name])
-              unset = raw.nil? ||
-                raw.equal?(Lutaml::Model::UninitializedClass.instance) ||
-                raw.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
-              next unless unset
-
-              default = attr.default_value(register_id, instance)
-              if raw.nil? && Lutaml::Model::Utils.uninitialized?(default)
-                # The constructor-seeded path (#1059) already wrote nil for
-                # non-defaulted attributes and marked them using-default — a
-                # nil write through the cast chain here would be pure re-work.
-                # (Sentinels and lazy collections fall through: they need the
-                # seeding branch.)
-                instance.using_default_for(name)
-                next
-              end
-              value = if Lutaml::Model::Utils.uninitialized?(default)
-                        nil
-                      else
-                        casted = attr.cast_value(default, register_id)
-                        case casted
-                        when Serialize::TrackingDefaultHash
-                          casted
-                        when ::Hash
-                          Serialize::TrackingDefaultHash.for(
-                            casted, instance, name
-                          )
-                        else
-                          casted
-                        end
-                      end
+              given += 1
               instance.public_send(writers[name], value)
-              instance.using_default_for(name)
-              # A mutable default handed to the consumer is mutated
-              # through its own object (#1272) - the owner's mark never
-              # sees it. Register the wiring so the mutation entry
-              # point (record_mutation) can clear the owner's mark;
-              # Hash defaults carry the tracking wrapper above.
-              if value.is_a?(Serialize)
-                value.__lutaml_default_owner__ = instance
-                value.__lutaml_default_attribute_name__ = name
+            end
+            instance.public_send(plan.seed, attrs)
+          else
+            pairs.each do |name, attr, str_name|
+              next if attr.derived?
+
+              # Symbol keys hit directly (native-extension callers);
+              # string keys fall back with one allocated name.
+              key = if attrs.key?(name)
+                      name
+                    elsif attrs.key?(str_name)
+                      str_name
+                    end
+              if key
+                # The seed path counted its keys above, off the indexes.
+                given += 1 unless plan.seed
+                instance.public_send(writers[name], attrs[key])
+              elsif plan.seed
+                # A plain attribute, absent: ended by the seed below.
+                next
+              else
+                # Absent keys seed their default explicitly, mirroring
+                # initialize_attributes: every mapped attribute ends up
+                # set (nil when no default), never left as the
+                # uninitialized sentinel — readers and formatters touch
+                # absent attributes freely.
+                #
+                # lutaml-model#922: unless a custom writer already
+                # populated it. An earlier kwarg's writer may have
+                # assigned this attribute as a side effect (relaton's ICS
+                # populates <text> from the Isoics dataset inside code=);
+                # the raw state is the truth — still at its initialized
+                # marker (sentinel / lazy collection) means unset, and
+                # only then is the default seeded. The writer's own
+                # value_set_for (inside the compiled writer) already
+                # marked it set, so it renders.
+                raw = instance.public_send(raw_readers[name])
+                unset = raw.nil? ||
+                  raw.equal?(Lutaml::Model::UninitializedClass.instance) ||
+                  raw.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
+                next unless unset
+
+                default = attr.default_value(register_id, instance)
+                if raw.nil? && Lutaml::Model::Utils.uninitialized?(default)
+                  # The constructor-seeded path (#1059) already wrote nil for
+                  # non-defaulted attributes and marked them using-default — a
+                  # nil write through the cast chain here would be pure re-work.
+                  # (Sentinels and lazy collections fall through: they need the
+                  # seeding branch.)
+                  instance.using_default_for(name)
+                  next
+                end
+                value = if Lutaml::Model::Utils.uninitialized?(default)
+                          nil
+                        else
+                          casted = attr.cast_value(default, register_id)
+                          case casted
+                          when Serialize::TrackingDefaultHash
+                            casted
+                          when ::Hash
+                            Serialize::TrackingDefaultHash.for(
+                              casted, instance, name
+                            )
+                          else
+                            casted
+                          end
+                        end
+                instance.public_send(writers[name], value)
+                instance.using_default_for(name)
+                # A mutable default handed to the consumer is mutated
+                # through its own object (#1272) - the owner's mark never
+                # sees it. Register the wiring so the mutation entry
+                # point (record_mutation) can clear the owner's mark;
+                # Hash defaults carry the tracking wrapper above.
+                if value.is_a?(Serialize)
+                  value.__lutaml_default_owner__ = instance
+                  value.__lutaml_default_attribute_name__ = name
+                end
               end
             end
           end
-          # Every absent plain scalar ends at nil here, where its pass
-          # through the setter would have written it.
-          instance.public_send(plan.seed, attrs) if plan.seed
           reserved = (attrs.key?(:lutaml_register) ? 1 : 0) +
             (attrs.key?("lutaml_register") ? 1 : 0)
           if given + reserved < attrs.size
@@ -743,8 +738,6 @@ module Lutaml
           instance.clear_mutated_after_parse!
           instance
         end
-
-        EMPTY_INSTANTIATE = [].freeze
 
         # What `instantiate` needs per (class, register): where a
         # caller's key lands among the attribute pairs, and — when every
@@ -838,7 +831,10 @@ module Lutaml
           # A class of collections has nothing to write; its seed is
           # still the pass that leaves every absent one alone.
 
+          # The magic comment freezes the seed's literals: code compiled
+          # from a string has none of the file's own.
           class_eval(<<~RUBY, __FILE__, __LINE__ + 1) # rubocop:disable Style/DocumentDynamicEvalDefinition
+            # frozen_string_literal: true
             def #{method_name}(attrs)
               #{lines.join("\n")}
               nil
