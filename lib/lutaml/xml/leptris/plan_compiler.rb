@@ -143,6 +143,16 @@ module Lutaml
             plan
           end
 
+          # Whether a class is the compile in progress — the cycle point
+          # of a self- or mutually-referential graph. Read off the same
+          # thread-local stack the cycle guard uses, with the same key.
+          def cycle_point?(model_class, register)
+            register = Lutaml::Model::Register.resolve_for_child(model_class,
+                                                                 register)
+            stack = Thread.current[:plan_compiler_stack]
+            !stack.nil? && stack.include?([model_class, register])
+          end
+
           def plan_signature(model_class, register)
             return nil unless model_class.is_a?(Class) &&
               model_class.include?(::Lutaml::Model::Serialize)
@@ -319,16 +329,19 @@ module Lutaml
                     return opt_out!(:ordered_opt_in_cascade)
                   end
 
+                  # At the cycle point of a self- or mutually-referential
+                  # graph (#1297's shape) the child's plan cannot be
+                  # embedded in its own tree, but hydration resolves it
+                  # through the compile cache once the outermost build
+                  # has completed (child_row_plans).
+                  cyclic = child.nil? && cycle_point?(type, register)
                   needs_nodes = true if child.nil? || child[:ordered]
-                  compiled_entry, row = child_row_for(rule, attr, type, child,
-                                                      delegate_ref,
-                                                      model_ns,
-                                                      local_element_form(
-                                                        child && child[:tree][:ns],
-                                                        model_ns, rule,
-                                                        unqualified_form,
-                                                        blank_form
-                                                      ))
+                  compiled_entry, row = child_row_for(
+                    rule, attr, type, child, delegate_ref, model_ns,
+                    child_local_form(child, type, register, model_ns, rule,
+                                     unqualified_form, blank_form, cyclic),
+                    cyclic: cyclic
+                  )
                   compiled << compiled_entry
                   needs_nodes ||= child && child[:needs_nodes]
                   rows << row
@@ -606,7 +619,15 @@ module Lutaml
             contested
           end
 
-          # Row entries for a serializable child. Three shapes:          # - nil child (a cyclic graph, or a shape that opted out):
+          # Row entries for a serializable child. Four shapes:
+          # - the cycle point (the child is the compile in progress):
+          #   :ordered_deferred — the row captures its subtrees and each
+          #   hydrates natively against the child's own plan, the way an
+          #   ordered child does; the back-edge of a self-referential or
+          #   mutually recursive graph then never reaches the interpretive
+          #   walk (the ISO document model: 1,035 cycle opt-outs, 6,395
+          #   bridged rows, #1355).
+          # - nil child (a shape that opted out):
           #   :child_deferred — the ROW defers per-node instead of
           #   opting the whole model out; the buckets chain delivers
           #   source nodes and the interpretive cast runs the full
@@ -619,9 +640,28 @@ module Lutaml
           #   rows; nothing is lost under a namespaced parent.
           # - otherwise: :nested with the child's tree.
           # Returns [[compiled tuple], tree row].
+          # The child's local-element form over its own namespace form:
+          # the built tree's, or — at a cycle point, where no tree can
+          # be embedded — its mapping's own.
+          def child_local_form(child, type, register, model_ns, rule,
+                               unqualified_form, blank_form, cyclic)
+            own_ns = if cyclic
+                       child_register = Lutaml::Model::Register.resolve_for_child(type, register)
+                       plan_namespace(type, type.mappings_for(:xml, child_register),
+                                      child_register)
+                     else
+                       child && child[:tree][:ns]
+                     end
+            local_element_form(own_ns, model_ns, rule, unqualified_form,
+                               blank_form)
+          end
+
           def child_row_for(rule, attr, type, child, delegate_ref,
-                            model_ns, local_form = nil)
-            if child.nil?
+                            model_ns, local_form = nil, cyclic: false)
+            if cyclic
+              [[rule, attr, :ordered_deferred, nil, delegate_ref, type],
+               { name: rule.name.to_s, kind: :raw }]
+            elsif child.nil?
               [[rule, attr, :child_deferred, nil, delegate_ref, type],
                { name: rule.name.to_s, kind: :raw }]
             elsif child[:ordered]
