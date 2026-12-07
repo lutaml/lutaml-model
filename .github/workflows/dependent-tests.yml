@@ -50,20 +50,23 @@ jobs:
       # metanorma/ci's tool-setup-action retired inkscape and ghostscript
       # (2026-11-12) and ffmpeg (2026-11-26), so those setup-tools names
       # are ignored and ukiryu's specs for them are skipped rather than
-      # run. Install them here, the way the retired actions did.
+      # run. Ghostscript is not installed at all: the repository does not
+      # use it, and its Windows package is what kept failing the tools
+      # legs. Inkscape and ffmpeg are installed here, the way the retired
+      # actions did.
       before-setup-ruby: |
         case "$RUNNER_OS" in
           Linux)
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends inkscape ghostscript ffmpeg
+            sudo apt-get install -y --no-install-recommends inkscape ffmpeg
             ;;
           macOS)
             export HOMEBREW_NO_AUTO_UPDATE=1
             HOMEBREW_CASK_OPTS=--no-quarantine brew install --cask inkscape
-            brew install ghostscript ffmpeg
+            brew install ffmpeg
             ;;
           Windows)
-            choco install --no-progress -y inkscape ghostscript ffmpeg
+            choco install --no-progress -y inkscape ffmpeg
             ;;
         esac
       after-setup-ruby: |
@@ -92,20 +95,23 @@ jobs:
       # metanorma/ci's tool-setup-action retired inkscape and ghostscript
       # (2026-11-12) and ffmpeg (2026-11-26), so those setup-tools names
       # are ignored and ukiryu's specs for them are skipped rather than
-      # run. Install them here, the way the retired actions did.
+      # run. Ghostscript is not installed at all: the repository does not
+      # use it, and its Windows package is what kept failing the tools
+      # legs. Inkscape and ffmpeg are installed here, the way the retired
+      # actions did.
       before-setup-ruby: |
         case "$RUNNER_OS" in
           Linux)
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends inkscape ghostscript ffmpeg
+            sudo apt-get install -y --no-install-recommends inkscape ffmpeg
             ;;
           macOS)
             export HOMEBREW_NO_AUTO_UPDATE=1
             HOMEBREW_CASK_OPTS=--no-quarantine brew install --cask inkscape
-            brew install ghostscript ffmpeg
+            brew install ffmpeg
             ;;
           Windows)
-            choco install --no-progress -y inkscape ghostscript ffmpeg
+            choco install --no-progress -y inkscape ffmpeg
             ;;
         esac
       after-setup-ruby: |
@@ -130,20 +136,23 @@ jobs:
       # metanorma/ci's tool-setup-action retired inkscape and ghostscript
       # (2026-11-12) and ffmpeg (2026-11-26), so those setup-tools names
       # are ignored and ukiryu's specs for them are skipped rather than
-      # run. Install them here, the way the retired actions did.
+      # run. Ghostscript is not installed at all: the repository does not
+      # use it, and its Windows package is what kept failing the tools
+      # legs. Inkscape and ffmpeg are installed here, the way the retired
+      # actions did.
       before-setup-ruby: |
         case "$RUNNER_OS" in
           Linux)
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends inkscape ghostscript ffmpeg
+            sudo apt-get install -y --no-install-recommends inkscape ffmpeg
             ;;
           macOS)
             export HOMEBREW_NO_AUTO_UPDATE=1
             HOMEBREW_CASK_OPTS=--no-quarantine brew install --cask inkscape
-            brew install ghostscript ffmpeg
+            brew install ffmpeg
             ;;
           Windows)
-            choco install --no-progress -y inkscape ghostscript ffmpeg
+            choco install --no-progress -y inkscape ffmpeg
             ;;
         esac
       after-setup-ruby: |
