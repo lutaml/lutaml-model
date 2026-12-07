@@ -430,7 +430,8 @@ module Lutaml
           # a mid-parse custom-writer assignment.
           next if !indexed &&
             replay_unmatched_rule(child_names_set, attribute_local_names,
-                                  record, rule, instance, defaults_used)
+                                  record, rule, instance, defaults_used,
+                                  effective_register)
 
           rule_to = rule.to
 
@@ -579,6 +580,11 @@ module Lutaml
         if visit
           instance.public_send(dispatch.nil_seed, visit)
           release_visit(visit)
+        end
+        # The attributes no rule covers end at the plan lane's absent
+        # state (lutaml-model#1354).
+        if dispatch&.unmapped_seed && instance.is_a?(::Lutaml::Model::Serialize)
+          instance.public_send(dispatch.unmapped_seed)
         end
 
         defaults_used.each do |attr_name|
@@ -1014,7 +1020,7 @@ _effective_register)
                           :unmatched_mode, :replay_writer,
                           :unmatched_names, :raw_reader,
                           :unmatched_local, :unmatched_kind,
-                          :unmatched_name)
+                          :unmatched_name, :nil_casts, :replay_setter)
 
       # The name-indexed dispatch of one class's rules
       # (lutaml-model#1333). A schema class declares hundreds of rules
@@ -1028,10 +1034,11 @@ _effective_register)
       # at nil. With `eligible` set, that seed is all the unvisited
       # rules' replays amounted to (see compile_rule_dispatch).
       RuleDispatch = Struct.new(:rules, :eligible, :always_visited,
-                                :name_index, :attribute_index, :nil_seed)
+                                :name_index, :attribute_index, :nil_seed,
+                                :unmapped_seed)
 
       def compile_rule_dispatch(model_class, register, mapping, records)
-        dispatch = RuleDispatch.new(nil, false, nil, nil, nil, nil)
+        dispatch = RuleDispatch.new(nil, false, nil, nil, nil, nil, nil)
         return dispatch unless mapping
 
         rules = mapping.mappings(register)
@@ -1085,7 +1092,57 @@ _effective_register)
                                                           mapping, rules,
                                                           records)
         end
+        dispatch.unmapped_seed = compile_unmapped_absent_seed(model_class,
+                                                               register, mapping,
+                                                               rules)
         dispatch
+      end
+
+      # The absent state of the attributes no rule of this mapping
+      # covers. The walk allocates them with the deserialization markers
+      # and nothing visits them, where the plan lane's instantiate ends
+      # every absent attribute: a plain scalar at nil, anything else
+      # through seed_absent_attribute (its default through its setter,
+      # nil when it has none, marked using-default). An unmapped
+      # defaulted attribute used to read as the uninitialized marker
+      # here (lutaml-model#1354).
+      def compile_unmapped_absent_seed(model_class, register, mapping, rules)
+        return nil unless model_class.include?(::Lutaml::Model::Serialize)
+
+        register_id = register || Lutaml::Model::Config.default_register
+        mapped = rules.flat_map { |rule| [rule.to, rule.delegate] }
+        [mapping.all_attributes_rule, mapping.any_element_rule].each do |rule|
+          mapped << rule.to if rule
+        end
+        plain = []
+        seeded = []
+        model_class.attributes(register_id).each do |name, attr|
+          next if attr.derived? || mapped.include?(name)
+
+          if !attr.collection? &&
+              model_class.instantiate_plain_attribute?(attr, name, register_id)
+            plain << "@#{name} = nil if @#{name}.equal?(" \
+                     "Lutaml::Model::UninitializedClass.instance)"
+          else
+            seeded << "seed_absent_attribute(:#{name}, " \
+                      "self.class.attributes(#{register_id.inspect})[:#{name}], " \
+                      "#{register_id.inspect}, :#{name}=, :__lutaml_raw_#{name})"
+          end
+        end
+        return nil if plain.empty? && seeded.empty?
+
+        register_name = register_id.to_s.gsub(/[^a-zA-Z0-9_]/, "_")
+        method_name = :"__lutaml_xml_unmapped_absent_#{register_name}_v#{mapping.rule_records_version}"
+        return method_name if model_class.method_defined?(method_name, false)
+
+        model_class.class_eval(<<~RUBY, __FILE__, __LINE__ + 1) # rubocop:disable Style/DocumentDynamicEvalDefinition
+          # frozen_string_literal: true
+          def #{method_name}
+            #{(plain + seeded).join("\n")}
+            nil
+          end
+        RUBY
+        method_name
       end
 
       # The compiled seed for the unvisited replayable scalar rules: the
@@ -1094,8 +1151,9 @@ _effective_register)
       # compiles a new method instead of going stale.
       def compile_unmatched_nil_seed(model_class, register, mapping, rules,
                                       records)
-        register_id = (register || :default).to_s.gsub(/[^a-zA-Z0-9_]/, "_")
-        method_name = :"__lutaml_xml_unmatched_nil_#{register_id}_v#{mapping.rule_records_version}"
+        register_id = register || :default
+        register_name = register_id.to_s.gsub(/[^a-zA-Z0-9_]/, "_")
+        method_name = :"__lutaml_xml_unmatched_nil_#{register_name}_v#{mapping.rule_records_version}"
         return method_name if model_class.method_defined?(method_name, false)
 
         lines = rules.each_with_index.filter_map do |rule, index|
@@ -1104,9 +1162,23 @@ _effective_register)
 
           # The marker guard is the per-rule replay's own (#922): a
           # value a writer assigned stays.
-          "@#{rule.to} = nil if @#{rule.to}.equal?(" \
-            "Lutaml::Model::UninitializedClass.instance) " \
-            "unless visit.include?(#{index})"
+          guard = "@#{rule.to}.equal?(Lutaml::Model::UninitializedClass.instance)"
+
+          if record.attr.cast_value(nil, register_id).nil?
+            "@#{rule.to} = nil if #{guard} unless visit.include?(#{index})"
+          else
+            # A type whose cast of nil is something else (an absent OnOff
+            # flag is false) takes the absent pass the plan lane and
+            # from_hash apply: the default through the setter, nil when
+            # none, marked using-default (lutaml-model#1357).
+            "unless visit.include?(#{index})\n  " \
+              "if #{guard}\n    " \
+              "seed_absent_attribute(:#{rule.to}, " \
+              "self.class.attributes(#{register_id.inspect})[:#{rule.to}], " \
+              "#{register_id.inspect}, :#{rule.to}=, :__lutaml_raw_#{rule.to})\n  " \
+              "end\n" \
+              "end"
+          end
         end
         model_class.class_eval(<<~RUBY, __FILE__, __LINE__ + 1) # rubocop:disable Style/DocumentDynamicEvalDefinition
           # frozen_string_literal: true
@@ -1209,6 +1281,11 @@ _effective_register)
               rule.class.parsed_assign_writer(model_class, rule.to)
             unmatched_mode = nil unless replay_writer
           end
+          # A type whose cast of nil is something else (an absent OnOff
+          # flag is false) takes the absent pass on replay, not the raw
+          # nil write (lutaml-model#1357) — through the real setter.
+          nil_casts = !!(unmatched_mode == :write_nil && attr &&
+                         !attr.collection? && !attr.cast_value(nil, register).nil?)
           records[rule] = Record.new(
             attr,
             attr&.derived? || false,
@@ -1230,6 +1307,8 @@ _effective_register)
             unmatched_local,
             unmatched_mode && rule.attribute? ? :attribute : nil,
             rule.name.to_s,
+            nil_casts,
+            nil_casts && :"#{rule.to}=",
           )
         end
         entry = RULE_RECORDS_ENTRY.new(version, records,
@@ -1999,7 +2078,8 @@ effective_register = lutaml_register)
       end
 
       def replay_unmatched_rule(child_names_set, attribute_local_names,
-                                record, rule, instance, defaults_used)
+                                record, rule, instance, defaults_used,
+                                register)
         return false unless record
 
         mode = record.unmatched_mode
@@ -2049,8 +2129,14 @@ effective_register = lutaml_register)
         return true unless raw_initialized?(record, instance)
 
         defaults_used << rule_to
-        # The parsed writer marks the attribute set itself.
-        instance.public_send(record.replay_writer, nil)
+        if record.nil_casts
+          instance.seed_absent_attribute(rule_to, record.attr, register,
+                                         record.replay_setter,
+                                         record.raw_reader)
+        else
+          # The parsed writer marks the attribute set itself.
+          instance.public_send(record.replay_writer, nil)
+        end
         true
       end
 

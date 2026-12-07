@@ -261,6 +261,56 @@ module Lutaml
         @using_default[attribute_name] = true
       end
 
+      # The absent-attribute seeding of instantiate's per-pair pass, for
+      # one attribute: the state from_hash leaves an absent attribute in.
+      # A scalar takes its default through its writer (nil when it has
+      # none, cast by the type), marked using-default; a collection
+      # without a default keeps the marker it was seeded with — an
+      # absent collection reads as empty, never as a one-item
+      # collection of whatever its type casts nil into. A value a writer
+      # assigned meanwhile stays (#922). The interpretive XML walk ends
+      # its unmapped attributes through the same entry
+      # (lutaml-model#1354, #1357).
+      def seed_absent_attribute(name, attribute, register_id, writer, raw_reader)
+        raw = public_send(raw_reader)
+        unset = raw.nil? ||
+          raw.equal?(Lutaml::Model::UninitializedClass.instance) ||
+          raw.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
+        return unless unset
+
+        default = attribute.default_value(register_id, self)
+        uninitialized = Lutaml::Model::Utils.uninitialized?(default)
+        if uninitialized && (raw.nil? || attribute.collection?)
+          # Already at the state the pass would leave: nil on the
+          # constructor-seeded path, the collection marker otherwise.
+          using_default_for(name)
+          return
+        end
+
+        value = if uninitialized
+                  nil
+                else
+                  casted = attribute.cast_value(default, register_id)
+                  case casted
+                  when Serialize::TrackingDefaultHash
+                    casted
+                  when ::Hash
+                    Serialize::TrackingDefaultHash.for(casted, self, name)
+                  else
+                    casted
+                  end
+                end
+        public_send(writer, value)
+        using_default_for(name)
+        # A mutable default handed to the consumer is mutated through
+        # its own object (#1272) — the owner's mark never sees it.
+        if value.is_a?(Serialize)
+          value.__lutaml_default_owner__ = self
+          value.__lutaml_default_attribute_name__ = name
+        end
+        nil
+      end
+
       # The constructor-defaulted mutable-object backlink (#1272).
       #
       # When `.new` seeds an attribute with a MUTABLE default (a nested

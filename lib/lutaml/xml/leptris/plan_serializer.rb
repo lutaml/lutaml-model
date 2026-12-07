@@ -515,6 +515,10 @@ module Lutaml
             write_attributes(element, instance, plan, reg, ns_ctx)
             ns_index = ns_index_for(plan)
             nested_plans = nested_plans_for(plan)
+            shared_collections = plan[:shared_collections]
+            # Declared outside the row loop: a variable first assigned
+            # inside the block would be block-local, reset per iteration.
+            emitted = nil
             plan[:rows].each do |rule, attr, kind, spelling, delegate|
               value = value_of(instance, attr, delegate)
               next unless render_value?(rule, value, instance)
@@ -550,6 +554,14 @@ module Lutaml
                   end
                 end
               when :collection_native, :collection_cb
+                # A collection several rows feeds holds one merged value
+                # (lutaml-model#1356): the walk's writer emits it under
+                # the first of its rows and nothing under the rest.
+                if shared_collections&.include?(attr.name)
+                  next if (emitted ||= {})[attr.name]
+
+                  (emitted ||= {})[attr.name] = true
+                end
                 name = rule.name.to_s
                 form = spelled_form(ns_index[name] || inherited_ns,
                                     inherited_ns, plan)
