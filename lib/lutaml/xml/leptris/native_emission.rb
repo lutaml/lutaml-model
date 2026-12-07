@@ -70,6 +70,10 @@ module Lutaml
             # child of an otherwise plain plan refuses the ops lane as
             # well.
             return false if all_attributes_tree?(plan[:tree])
+            # A collection several rows feeds emits once, under its first
+            # row (lutaml-model#1356): the DOM lane's row loop knows the
+            # shape; the ops layout would write every row's full value.
+            return false if plan[:shared_collections]
             # Source declarations the ops layout cannot spell (an extra
             # vocabulary the parsed root declared, a second prefix for a
             # declared namespace): the DOM lane re-declares them.

@@ -672,59 +672,11 @@ module Lutaml
                 # initialize_attributes: every mapped attribute ends up
                 # set (nil when no default), never left as the
                 # uninitialized sentinel — readers and formatters touch
-                # absent attributes freely.
-                #
-                # lutaml-model#922: unless a custom writer already
-                # populated it. An earlier kwarg's writer may have
-                # assigned this attribute as a side effect (relaton's ICS
-                # populates <text> from the Isoics dataset inside code=);
-                # the raw state is the truth — still at its initialized
-                # marker (sentinel / lazy collection) means unset, and
-                # only then is the default seeded. The writer's own
-                # value_set_for (inside the compiled writer) already
-                # marked it set, so it renders.
-                raw = instance.public_send(raw_readers[name])
-                unset = raw.nil? ||
-                  raw.equal?(Lutaml::Model::UninitializedClass.instance) ||
-                  raw.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
-                next unless unset
-
-                default = attr.default_value(register_id, instance)
-                if raw.nil? && Lutaml::Model::Utils.uninitialized?(default)
-                  # The constructor-seeded path (#1059) already wrote nil for
-                  # non-defaulted attributes and marked them using-default — a
-                  # nil write through the cast chain here would be pure re-work.
-                  # (Sentinels and lazy collections fall through: they need the
-                  # seeding branch.)
-                  instance.using_default_for(name)
-                  next
-                end
-                value = if Lutaml::Model::Utils.uninitialized?(default)
-                          nil
-                        else
-                          casted = attr.cast_value(default, register_id)
-                          case casted
-                          when Serialize::TrackingDefaultHash
-                            casted
-                          when ::Hash
-                            Serialize::TrackingDefaultHash.for(
-                              casted, instance, name
-                            )
-                          else
-                            casted
-                          end
-                        end
-                instance.public_send(writers[name], value)
-                instance.using_default_for(name)
-                # A mutable default handed to the consumer is mutated
-                # through its own object (#1272) - the owner's mark never
-                # sees it. Register the wiring so the mutation entry
-                # point (record_mutation) can clear the owner's mark;
-                # Hash defaults carry the tracking wrapper above.
-                if value.is_a?(Serialize)
-                  value.__lutaml_default_owner__ = instance
-                  value.__lutaml_default_attribute_name__ = name
-                end
+                # absent attributes freely. lutaml-model#922: a value a
+                # writer assigned meanwhile stays. One entry with the
+                # interpretive XML walk (seed_absent_attribute).
+                instance.seed_absent_attribute(name, attr, register_id,
+                                               writers[name], raw_readers[name])
               end
             end
           end

@@ -513,6 +513,11 @@ module Lutaml
             # Lazy: models without multi-spelling rows never touch it, and
             # the block-backed Hash is a fresh object per hydrated row.
             spellings = nil
+            # Lazy: the document-order merge of a collection several
+            # rows feeds (lutaml-model#1356) — [order index, value] pairs
+            # per shared attribute, built as its rows are visited.
+            shared_targets = plan[:shared_collections]
+            shared = nil
             row_tags = plan[:row_tags]
             wire_names = row_wire_names(plan)
             row_memo = child_row_plans(plan, register)
@@ -643,22 +648,41 @@ module Lutaml
                          attr.collection? ? results : results.first)
                 end
               when :collection_cb
-                values = grouped[name].to_a.map do |item|
-                  item&.string_value
-                end
+                merging = shared_targets&.include?(attr.name)
+                captures = grouped[name].to_a
+                values = captures.map { |item| item&.string_value }
+                order = captures.map(&:position) if merging
                 values = capture_collection_values(values, rule, attr, name,
                                                    node)
                 values = values.map { |item| xml_hooked_cast(attr, item, register) }
                 values = import_transformed(rule, attr, values)
                 unless values.empty?
-                  assign(kwargs, delegates, delegate, rule, attr, values)
+                  assign_collection(kwargs, delegates, delegate, rule, attr,
+                                    values, order, order ? (shared ||= {}) : nil)
                 end
               when :collection_native
-                values = if tag
-                           tagged[tag].to_a.map(&:string_value)
-                         else
-                           native_collection(value, name)
-                         end
+                merging = shared_targets&.include?(attr.name)
+                if merging
+                  # The document-order merge needs each capture's order
+                  # index, which the bulk face does not carry: read the
+                  # group's items instead (one crossing per item, on a
+                  # shape the walk served entirely before).
+                  order = values = nil
+                  value.count.times do |i|
+                    c = value.at(i)
+                    next unless c.kind == :collection && c.name == name
+
+                    items = Array.new(c.count) { |j| c.at(j) }
+                    values = items.map(&:string_value)
+                    order = items.map(&:position)
+                    break
+                  end
+                elsif tag
+                  captures = tagged[tag].to_a
+                  values = captures.map(&:string_value)
+                else
+                  values = native_collection(value, name)
+                end
                 unless values.nil?
                   values = capture_collection_values(values, rule, attr, name,
                                                      node)
@@ -668,7 +692,8 @@ module Lutaml
                     xml_hooked_cast(attr, item, register)
                   end
                   values = import_transformed(rule, attr, values)
-                  assign(kwargs, delegates, delegate, rule, attr, values)
+                  assign_collection(kwargs, delegates, delegate, rule, attr,
+                                    values, merging && order, order ? (shared ||= {}) : nil)
                 end
               when :spelling
                 spellings ||= Hash.new { |h, k| h[k] = [] }
@@ -952,6 +977,27 @@ module Lutaml
             else
               kwargs[attr.name.to_sym] = value
             end
+          end
+
+          # A collection several rows feeds merges in document order,
+          # as the walk's rule loop appends each capture
+          # (lutaml-model#1356): every row's captures carry the engine's
+          # document-order index, so the rows' values are paired with
+          # theirs and the merged, ordered list is what lands in kwargs
+          # as each row is visited. Without an order to merge by (the
+          # attribute is not shared, or the captures were normalized to
+          # another size), the row assigns as it always did.
+          def assign_collection(kwargs, delegates, delegate, rule, attr,
+                                values, order, shared)
+            if order.nil? || order.size != values.size
+              assign(kwargs, delegates, delegate, rule, attr, values)
+              return
+            end
+
+            pairs = (shared[attr.name] ||= [])
+            order.each_with_index { |at, i| pairs << [at, values[i]] }
+            merged = pairs.sort_by!(&:first).map(&:last)
+            assign(kwargs, delegates, delegate, rule, attr, merged)
           end
 
           # Content runs ride the children snapshot: the nil-name

@@ -64,6 +64,9 @@ module Lutaml
         # record) builds no buckets without one of these.
         BUCKET_ROW_KINDS = %i[nested ordered_deferred child_deferred
                               custom_method polymorphic].freeze
+        # Capture rows the hydrator can merge in document order.
+        MERGEABLE_COLLECTION_ROW_KINDS =
+          %i[scalar collection collection_cb collection_native].freeze
 
         # Signature holder: the (attribute count, rule count) a plan was
         # compiled against, keyed like PLAN_CACHE.
@@ -411,6 +414,14 @@ module Lutaml
 
             needs_nodes = true unless contested.empty?
 
+            # Several element rows on one collection attribute merge in
+            # document order on the walk (lutaml-model#1356): the
+            # hydrator merges such a target by the captures' document
+            # order. A target with a row the merge cannot order (a raw
+            # capture, a callback) stays with the walk.
+            shared_collections = shared_collection_targets(compiled)
+            return opt_out!(:shared_collection_unsafe) if shared_collections == :unsafe
+
             # The plan serializer does not emit namespace declarations —
             # namespaced models serialize through the interpretive
             # writer (lutaml-model#847: standalone to_xml under leptris
@@ -529,6 +540,7 @@ module Lutaml
             { descriptor: descriptor, tree: tree, rows: compiled,
               attr_rows: attr_rows, mapping: mapping,
               row_tags: row_tags, namespaced: namespaced,
+              shared_collections: shared_collections,
               all_attributes_rule: all_attributes_rule,
               all_attributes_claimed: all_attributes_rule &&
                 mapping.attribute_names_claimed_by_rules.freeze,
@@ -620,6 +632,31 @@ module Lutaml
 
           def local_attr_name(name)
             name.include?(":") ? name.split(":", 2).last : name
+          end
+
+          # The collection attributes more than one element row feeds.
+          # The walk merges such a target's captures in document order;
+          # the hydrator does the same off the captures' order index
+          # (lutaml-model#1356). :unsafe when a row among them cannot be
+          # ordered that way — the model stays with the walk.
+          def shared_collection_targets(compiled)
+            by_attr = ::Hash.new.compare_by_identity
+            compiled.each do |rule, attr, kind, _spelling, _delegate|
+              next unless attr.collection?
+              next if rule.attribute? || rule.content_mapping?
+
+              (by_attr[attr] ||= []) << kind
+            end
+            shared = []
+            by_attr.each do |attr, kinds|
+              next unless kinds.size > 1
+              return :unsafe unless kinds.all? do |k|
+                MERGEABLE_COLLECTION_ROW_KINDS.include?(k)
+              end
+
+              shared << attr.name
+            end
+            shared.empty? ? nil : shared.freeze
           end
 
           # Names claimed by more than one element row (engine-row
