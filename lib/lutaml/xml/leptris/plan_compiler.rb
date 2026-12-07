@@ -339,7 +339,7 @@ module Lutaml
                   # source node — ordered, sequence, or content-bearing
                   # — needs the node handed down (#1355 parity).
                   needs_nodes = true if child.nil? || child[:ordered] ||
-                                       child[:records_order]
+                    child[:records_order]
                   compiled_entry, row = child_row_for(
                     rule, attr, type, child, delegate_ref, model_ns,
                     child_local_form(child, type, register, model_ns, rule,

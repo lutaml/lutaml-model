@@ -134,7 +134,7 @@ RSpec.describe "cycle-point rows on the plan lane (#1355)" do
 
   it "records element_order for a content-bearing model the cycle point hydrates natively" do
     doc = '<sec><p>Defines <xref rid="s2">clause 2</xref> terms.</p>' \
-          '<sec><p>nested text</p></sec></sec>'
+          "<sec><p>nested text</p></sec></sec>"
     plan_lane = CyclePointOrder::Section.from_xml(doc)
     walk_lane = Lutaml::Model::Config.with_adapter(xml: :nokogiri) do
       CyclePointOrder::Section.from_xml(doc)
