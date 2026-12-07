@@ -27,6 +27,7 @@ module Lutaml
         # allocated per node.
         GROUP_BUCKET_POOL = :lutaml_plan_group_bucket_pool
         GROUP_ARRAY_POOL = :lutaml_plan_group_array_pool
+        NODE_BUCKET_POOL = :lutaml_plan_node_bucket_pool
 
         class << self
           # Wrappers for deferred islands bridge leptris nodes into one
@@ -151,6 +152,7 @@ module Lutaml
                                element_children: element_children)
             route_delegates(delegates, instance, register)
             CollectionConsolidation.call(instance, register)
+            release_node_buckets(buckets) if buckets
             instance
           end
 
@@ -552,7 +554,11 @@ module Lutaml
                 if buckets && row_memo[idx]
                   child_type, child_plan, child_register, contested = row_memo[idx]
                   selected = child_selection(buckets, name, child_plan, contested)
-                  items = (selected || []).map do |n|
+                  # Most rows match nothing on most nodes: no Array for
+                  # them (the map below minted two per empty selection).
+                  next if selected.nil? || selected.empty?
+
+                  items = selected.map do |n|
                     call(child_type, child_plan,
                          child_plan[:descriptor].walk(n), node: n,
                                                           register: child_register, intern: intern,
@@ -631,12 +637,15 @@ module Lutaml
                   end
                 else
                   values = grouped.fetch(name, [])
+                  # Indexed loop: each_with_index.map mints an
+                  # enumerator per node with nested rows. An empty
+                  # selection builds nothing at all.
+                  count = values.size
+                  next if count.zero?
+
                   cursor = if child_plan[:needs_nodes] && buckets
                              selected
                            end
-                  # Indexed loop: each_with_index.map mints an
-                  # enumerator per node with nested rows.
-                  count = values.size
                   items = Array.new(count)
                   pos = 0
                   while pos < count
@@ -1037,20 +1046,35 @@ module Lutaml
           # plan hydrates from the name view alone — the qualified keys
           # are one array + hash write per child and measured as an
           # allocation regression on element-heavy corpora (niso gate).
-          def element_buckets(node, contested_names = nil) 
-            buckets = {}
+          def element_buckets(node, contested_names = nil)
+            arrays = (Thread.current[GROUP_ARRAY_POOL] ||= [])
+            buckets = (Thread.current[NODE_BUCKET_POOL] ||= []).pop || {}
             qualified = contested_names && !contested_names.empty?
             node.children.each do |child|
               next unless child.is_a?(::Leptris::XML::Element)
 
               name = child.name
-              (buckets[name] ||= []) << child
+              (buckets[name] ||= arrays.pop || []) << child
               if qualified
                 uri = child.namespace&.href
-                (buckets[[uri, name]] ||= []) << child if uri
+                ((buckets[[uri, name]] ||= arrays.pop || []) << child) if uri
               end
             end
             buckets
+          end
+
+          # The node buckets back to the pool: every consumer (the row
+          # loop, the deferred islands) has read them by the time the
+          # instance is complete; the wrappers the islands minted hold
+          # the nodes themselves, not these Arrays.
+          def release_node_buckets(buckets)
+            arrays = (Thread.current[GROUP_ARRAY_POOL] ||= [])
+            buckets.each_value do |list|
+              list.clear
+              arrays << list
+            end
+            buckets.clear
+            (Thread.current[NODE_BUCKET_POOL] ||= []).push(buckets)
           end
 
           # Selected source nodes for a child row: contested names

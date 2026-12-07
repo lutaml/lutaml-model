@@ -43,9 +43,10 @@ RSpec.describe "XML plan fast path" do
 
   # Real-corpus crash (niso-jats): sec-in-sec nesting is a
   # self-referential model — compile must not recurse to
-  # SystemStackError. The cycle point defers the child ROW (per-node
-  # interpretive islands) instead of opting the model out.
-  it "defers the self-referential child row instead of recursing" do
+  # SystemStackError. The cycle point is a native per-node row: the
+  # child's own plan is resolved at hydration time (#1355), where it
+  # used to be a bridged interpretive island.
+  it "hydrates the self-referential child row natively instead of recursing" do
     node = Class.new(Lutaml::Model::Serializable) do
       attribute :text, :string
       xml do
@@ -63,11 +64,19 @@ RSpec.describe "XML plan fast path" do
 
     plan = Lutaml::Xml::Leptris::PlanCompiler.compile(node, :default)
     expect(plan).not_to be_nil
-    expect(plan[:rows].map { |r| r[2] }).to include(:child_deferred)
+    kinds = plan[:rows].map { |r| r[2] }
+    expect(kinds).to include(:ordered_deferred)
+    expect(kinds).not_to include(:child_deferred)
 
     xml = "<n>#{'<n>t</n>' * 200}</n>"
     parsed = node.from_xml(xml)
     expect(parsed).to be_a(node)
+
+    # The same document through the interpretive lane, and a stable
+    # round trip.
+    walk = Lutaml::Model::Config.with_adapter(xml: :nokogiri) { node.from_xml(xml) }
+    expect(parsed.to_xml).to eq(walk.to_xml)
+    expect(node.from_xml(parsed.to_xml).to_xml).to eq(parsed.to_xml)
   end
 
   # lutaml-model#744/#758: a local name claimed by BOTH a

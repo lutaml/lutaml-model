@@ -60,6 +60,9 @@ module Lutaml
           # A nil instance runs the static checks only.
           def compatible?(plan, instance = nil, register = nil)
             return false if plan.nil?
+            # A cyclic plan has no emission tree (see cyclic_emission?):
+            # refused here too, whatever the instance holds.
+            return false if register && cyclic_emission?(plan, register)
             # Source declarations the ops layout cannot spell (an extra
             # vocabulary the parsed root declared, a second prefix for a
             # declared namespace): the DOM lane re-declares them.
@@ -459,7 +462,59 @@ module Lutaml
           # overwriting them. The tail is trimmed after the engine
           # consumed the result so a pathological document cannot grow
           # the buffer without bound.
+          # Whether the plan's child graph reaches itself — a self- or
+          # mutually-referential model, parsed natively since #1355 (the
+          # cycle-point rows). The descriptor is a type-level expansion
+          # of that graph and has no finite form for a cycle, so such a
+          # document takes the interpretive writer, exactly as it did
+          # while those classes were off the plan lane entirely.
+          # Iterative with an explicit path: the graph is deep by
+          # construction. Memoized per plan (a rebuilt plan is a new
+          # object).
+          def cyclic_emission?(plan, register)
+            return plan[:emission_cyclic] if plan.key?(:emission_cyclic)
+
+            active = {}.compare_by_identity
+            done = {}.compare_by_identity
+            stack = [[plan, false]]
+            verdict = false
+            until stack.empty?
+              node, exiting = stack.pop
+              if exiting
+                active.delete(node)
+                done[node] = true
+                next
+              end
+              next if done.key?(node)
+
+              active[node] = true
+              stack << [node, true]
+              node[:rows].each do |row|
+                next unless NESTED_ROW_KINDS.include?(row[2])
+
+                child_type = row[5] || row[1].type(register)
+                next unless child_type.is_a?(Class)
+
+                child = PlanCompiler.compile(child_type, register)
+                next unless child
+                next if done.key?(child)
+
+                if active.key?(child)
+                  verdict = true
+                  stack.clear
+                  break
+                end
+                stack << [child, false]
+              end
+            end
+            plan[:emission_cyclic] = verdict
+          end
+
           def emit(instance, plan, register)
+            # A cyclic plan has no descriptor: nil is the caller's
+            # DOM-lane fallback.
+            return nil if cyclic_emission?(plan, register)
+
             buf = (Thread.current[OP_BUFFER_KEY] ||= [])
             base = (Thread.current[OP_BUFFER_BASE_KEY] ||= 0)
             len = base
