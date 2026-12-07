@@ -151,6 +151,7 @@ module Lutaml
                                buckets, run_children,
                                element_children: element_children)
             route_delegates(delegates, instance, register)
+            apply_all_attributes(instance, plan, node) if plan[:all_attributes_rule]
             CollectionConsolidation.call(instance, register)
             release_node_buckets(buckets) if buckets
             instance
@@ -318,6 +319,34 @@ module Lutaml
             when :empty then ""
             else :skip
             end
+          end
+
+          # #1031 wildcard attribute families: every attribute no
+          # explicit attribute rule claims (and matching the rule's
+          # pattern) lands in the target Hash. The engine captures only
+          # declared attribute rows, so the remainder is read off the
+          # source node — the same claimed-name set, unprefixed
+          # comparison, pattern filter and writer assignment as the
+          # interpretive apply_all_attributes_deserialization.
+          def apply_all_attributes(instance, plan, node)
+            # Direct PlanHydrator use without a node has no source to
+            # read (the same limitation as the sole-claimant recovery).
+            return unless node
+
+            rule = plan[:all_attributes_rule]
+            claimed = plan[:all_attributes_claimed]
+            remainder = nil
+            node.attributes.each_value do |attr|
+              name = attr.name.to_s.split(":", 2).last
+              next if claimed.include?(name)
+              next if rule.matching && !rule.matching.match?(name)
+
+              (remainder ||= {})[name] = attr.value
+            end
+            return if remainder.nil?
+
+            instance.public_send(:"#{rule.to}=", remainder)
+            instance.value_set_for(rule.to) if instance.is_a?(::Lutaml::Model::Serialize)
           end
 
           # An xsi:nil="true" element binds through the :nil key

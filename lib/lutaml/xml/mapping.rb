@@ -896,6 +896,18 @@ module Lutaml
         @all_attributes_rule = AllAttributesMapping.new(to, matching)
       end
 
+      # Attribute names claimed by explicit map_attribute rules, plus the
+      # engine-handled schemaLocation (which renders through
+      # raw_schema_location, not the remainder). One semantic definition
+      # shared by both deserialization lanes (lutaml-model#1031).
+      def attribute_names_claimed_by_rules
+        names = ["schemaLocation"]
+        mapping_attributes_hash.each_value do |rule_or_array|
+          Array(rule_or_array).each { |rule| names << rule.name.to_s }
+        end
+        names
+      end
+
       # Declare the six XML Schema Versioning conditional-inclusion
       # attributes on this mapping (XSD 1.1 §4.2, lutaml-model#1281).
       # The model carries the vc_* attributes and the *_from/*_to

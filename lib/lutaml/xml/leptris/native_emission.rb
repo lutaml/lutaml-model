@@ -63,6 +63,13 @@ module Lutaml
             # A cyclic plan has no emission tree (see cyclic_emission?):
             # refused here too, whatever the instance holds.
             return false if register && cyclic_emission?(plan, register)
+            # The wildcard attribute family spells dynamic names the
+            # flat ops layout cannot carry: the DOM lane emits it after
+            # the mapped rows (plan_serializer#write_all_attributes).
+            # The marker rides the tree graph, so a nested wildcard
+            # child of an otherwise plain plan refuses the ops lane as
+            # well.
+            return false if all_attributes_tree?(plan[:tree])
             # Source declarations the ops layout cannot spell (an extra
             # vocabulary the parsed root declared, a second prefix for a
             # declared namespace): the DOM lane re-declares them.
@@ -103,6 +110,20 @@ module Lutaml
               instance.element_order.nil?
 
             subtree_gate_ok?(plan, instance, register)
+          end
+
+          # Whether the tree itself or any planned child row's subtree
+          # carries the wildcard-attribute marker (plan_compiler marks
+          # tree[:all_attributes]).
+          def all_attributes_tree?(tree)
+            return false unless tree.is_a?(::Hash)
+
+            return true if tree[:all_attributes]
+
+            (tree[:children] || []).any? do |r|
+              r[:plan] && PLANNED_ROW_KINDS.include?(r[:kind]) &&
+                all_attributes_tree?(r[:plan])
+            end
           end
 
           # Whether any named element row in the emission graph is spelled

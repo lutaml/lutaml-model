@@ -184,8 +184,16 @@ module Lutaml
             # them (compiling here silently dropped pi_settings).
             return opt_out!(:processing_instruction) unless
               mapping.processing_instruction_mappings.empty?
-            # Wildcard attribute families ride the interpretive path too
-            return opt_out!(:all_attributes) if mapping.all_attributes_rule
+
+            # Wildcard attribute families: the remainder is read off the
+            # source node (the engine captures only declared attribute
+            # rows) and assigned through the target's writer after the
+            # rows — the interpretive
+            # apply_all_attributes_deserialization contract. A missing
+            # target raises on the walk; that class keeps the walk.
+            all_attributes_rule = mapping.all_attributes_rule
+            return opt_out!(:all_attributes) if all_attributes_rule &&
+              model_class.attributes(register)[all_attributes_rule.to].nil?
 
             # map_all (map_all_content) under a declared element
             # hydrates content nil on the plan lane: the engine
@@ -212,6 +220,10 @@ module Lutaml
             cdata = false
             mixed_content = false
             needs_nodes = false
+            # The remainder family reads the source node's own
+            # attributes; every hydrate of this class needs its node
+            # (nested rows thread it through the bucket cursors).
+            needs_nodes = true if all_attributes_rule
             tag = 100 # type_tag echo space for callback-routed rows
             model_ns = plan_namespace(model_class, mapping, register)
             # The interpretive writer's elementFormDefault contract
@@ -435,6 +447,11 @@ module Lutaml
             tree = { name: mapping.root_element.to_s,
                      attributes: plan_attrs, children: rows }
             tree[:ns] = model_ns if model_ns
+            # The wildcard-attribute marker rides the tree, not the plan:
+            # nested child trees embed by reference (row plan: child[:tree]),
+            # and the native emission gate walks the tree graph — a parent
+            # carrying a wildcard child must refuse the ops lane too.
+            tree[:all_attributes] = true if all_attributes_rule
             tree[:flags] = flags unless flags.empty?
 
             return opt_out!(:attr_ns_claim_conflict) if attr_local_claims
@@ -499,6 +516,9 @@ module Lutaml
             { descriptor: descriptor, tree: tree, rows: compiled,
               attr_rows: attr_rows, mapping: mapping,
               row_tags: row_tags, namespaced: namespaced,
+              all_attributes_rule: all_attributes_rule,
+              all_attributes_claimed: all_attributes_rule &&
+                mapping.attribute_names_claimed_by_rules.freeze,
               ordered: mapping.ordered? || mapping.mixed_content?,
               sequence: sequence,
               needs_nodes: needs_nodes,

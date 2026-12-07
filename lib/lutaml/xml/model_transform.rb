@@ -606,7 +606,7 @@ module Lutaml
         element = doc.is_a?(::Lutaml::Xml::XmlElement) ? doc : doc.root
         return if element.nil?
 
-        claimed = attribute_names_claimed_by_rules(xml_mapping)
+        claimed = xml_mapping.attribute_names_claimed_by_rules
         remainder = {}
         element.attributes.each_value do |attr|
           name = attr.unprefixed_name.to_s
@@ -619,17 +619,6 @@ module Lutaml
 
         instance.public_send(:"#{rule.to}=", remainder)
         instance.value_set_for(rule.to) if instance.is_a?(::Lutaml::Model::Serialize)
-      end
-
-      # Attribute names claimed by explicit map_attribute rules, plus the
-      # engine-handled schemaLocation (which renders through
-      # raw_schema_location, not the remainder).
-      def attribute_names_claimed_by_rules(xml_mapping)
-        names = %w[schemaLocation]
-        xml_mapping.mapping_attributes_hash.each_value do |rule_or_array|
-          Array(rule_or_array).each { |rule| names << rule.name.to_s }
-        end
-        names
       end
 
       def validate_document!(doc, options)
