@@ -43,6 +43,7 @@ module Lutaml
           def call(model_class, plan, value, **kwargs)
             depth = (Thread.current[BRIDGE_DEPTH_KEY] || 0) + 1
             Thread.current[BRIDGE_DEPTH_KEY] = depth
+            kwargs[:root] = true unless kwargs.key?(:root)
             begin
               hydrate(model_class, plan, value, **kwargs)
             ensure
@@ -73,9 +74,16 @@ module Lutaml
           #   (nil for the root) — a nested instance records its own only
           #   under a parent that recorded none, the interpretive reader's
           #   rule
+          # root: the document-root hydrate (PlanHydrator.call). Only the
+          #   root records the source declaration plan and schema
+          #   location — the interpretive reader records them under "no
+          #   lutaml_parent in options", and every hydrate used to pass
+          #   that test because parent: was never threaded; 29k
+          #   whole-subtree namespace snapshots per parse on the ISO
+          #   skeleton (8.6% of the parse).
           def hydrate(model_class, plan, value, parent: nil, node: nil,
                       register: nil, declaration_plan_mode: :eager, intern: nil,
-                      parent_prefix: nil)
+                      parent_prefix: nil, root: false)
             # Prefix fidelity (the interpretive transform records it from
             # the source element): prefixed sources keep their prefixes
             # through the serialize lane's format preservation — on the
@@ -139,7 +147,7 @@ module Lutaml
             # declarations or round-trips drop them (#872). The root's
             # xsi:schemaLocation rides the same state (the
             # interpretive set_schema_location contract).
-            if parent.nil? && node
+            if root && node
               record_declaration_plan(instance, node, model_class) if declaration_plan_mode != :skip
               record_schema_location(instance, node, model_class, register)
             end
@@ -596,10 +604,10 @@ module Lutaml
                   next if selected.nil? || selected.empty?
 
                   items = selected.map do |n|
-                    call(child_type, child_plan,
-                         child_plan[:descriptor].walk(n), node: n,
-                                                          register: child_register, intern: intern,
-                                                          parent_prefix: parent_prefix)
+                    hydrate(child_type, child_plan,
+                            child_plan[:descriptor].walk(n), node: n,
+                                                             register: child_register, intern: intern,
+                                                             parent_prefix: parent_prefix, root: false)
                   end
                   unless items.empty?
                     (children ||= []).concat(items)
@@ -667,10 +675,10 @@ module Lutaml
                   # every same-name element into every row — dispatch
                   # per source node instead (the walk is row-scoped).
                   items = selected.map do |n|
-                    call(child_type, child_plan,
-                         child_plan[:descriptor].walk(n), node: n,
-                                                          register: child_register, intern: intern,
-                                                          parent_prefix: parent_prefix)
+                    hydrate(child_type, child_plan,
+                            child_plan[:descriptor].walk(n), node: n,
+                                                             register: child_register, intern: intern,
+                                                             parent_prefix: parent_prefix, root: false)
                   end
                 else
                   values = grouped.fetch(name, [])
@@ -686,10 +694,11 @@ module Lutaml
                   items = Array.new(count)
                   pos = 0
                   while pos < count
-                    items[pos] = call(child_type, child_plan, values[pos],
-                                      node: cursor && cursor[pos],
-                                      register: child_register, intern: intern,
-                                      parent_prefix: parent_prefix)
+                    items[pos] = hydrate(child_type, child_plan, values[pos],
+                                         node: cursor && cursor[pos],
+                                         register: child_register, intern: intern,
+                                         parent_prefix: parent_prefix,
+                                         root: false)
                     pos += 1
                   end
                 end
