@@ -335,7 +335,11 @@ module Lutaml
                   # through the compile cache once the outermost build
                   # has completed (child_row_plans).
                   cyclic = child.nil? && cycle_point?(type, register)
-                  needs_nodes = true if child.nil? || child[:ordered]
+                  # A child that records its element_order from the
+                  # source node — ordered, sequence, or content-bearing
+                  # — needs the node handed down (#1355 parity).
+                  needs_nodes = true if child.nil? || child[:ordered] ||
+                                       child[:records_order]
                   compiled_entry, row = child_row_for(
                     rule, attr, type, child, delegate_ref, model_ns,
                     child_local_form(child, type, register, model_ns, rule,
@@ -496,11 +500,21 @@ module Lutaml
             sequence = !mapping.element_sequence.empty?
             needs_nodes = true if sequence
 
+            # A content row's text runs sit in the element_order record
+            # the interpretive lane fills for every instance it builds
+            # (#1355): the plan lane records the order for them too, so
+            # document-order consumers see the runs — and the node must
+            # reach the hydrator for the record to be built, the
+            # sequence shape's precedent.
+            records_order = rows.any? { |row| row[:kind] == :content }
+            needs_nodes = true if records_order
+
             { descriptor: descriptor, tree: tree, rows: compiled,
               attr_rows: attr_rows, mapping: mapping,
               row_tags: row_tags, namespaced: namespaced,
               ordered: mapping.ordered? || mapping.mixed_content?,
               sequence: sequence,
+              records_order: records_order,
               needs_nodes: needs_nodes,
               needs_buckets: compiled.any? { |row| BUCKET_ROW_KINDS.include?(row[2]) },
               contested_names: contested.empty? ? nil : contested,
