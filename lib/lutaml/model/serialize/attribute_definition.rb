@@ -736,6 +736,7 @@ module Lutaml
           # the interned writer table from the first instantiation must
           # not outlive the attribute set it was built from.
           @instantiate_writers = nil
+          @instantiate_plans = nil
           invalidate_state_defaults!
           define_attribute_methods(attr)
 

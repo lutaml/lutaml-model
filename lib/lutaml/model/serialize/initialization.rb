@@ -626,24 +626,50 @@ module Lutaml
           attrs_by = attributes(register_id)
           writers = instantiate_writers(register_id)
           raw_readers = instantiate_raw_readers(register_id)
+          plan = instantiate_plan(register_id)
+          pairs = instantiate_attr_pairs(register_id)
           given = 0
-          # Memoized pair array: Hash#each mints a [name, attr] pair
-          # per attribute per instance (~5 allocs/instance on
-          # hydration-heavy corpora); Array#each reuses its elements.
-          instantiate_attr_pairs(register_id).each do |name, attr, str_name|
+          # A class of plain attributes (see instantiate_plain_attribute?)
+          # touches only the caller's keys here, in declaration order,
+          # and seeds the absent rest in one compiled pass below; any
+          # other class walks every pair as before. Walking every pair
+          # was a raw read, a default lookup and a writer call per
+          # declared attribute per instance (#1333).
+          selected = pairs
+          if plan.seed
+            todo = nil
+            attrs.each_key do |key|
+              index = plan.index[key]
+              next unless index
+
+              (todo ||= []) << index
+            end
+            if todo
+              todo.sort!
+              todo.uniq!
+              given = todo.size
+              selected = todo.map { |index| pairs[index] }
+            else
+              selected = EMPTY_INSTANTIATE
+            end
+          end
+          selected.each do |name, attr, str_name|
             next if attr.derived?
 
             # Symbol keys hit directly (native-extension callers);
             # string keys fall back with one allocated name.
             key = if attrs.key?(name)
-                    given += 1
                     name
                   elsif attrs.key?(str_name)
-                    given += 1
                     str_name
                   end
             if key
+              # The seed path counted its keys above, off the indexes.
+              given += 1 unless plan.seed
               instance.public_send(writers[name], attrs[key])
+            elsif plan.seed
+              # A plain attribute, absent: ended by the seed below.
+              next
             else
               # Absent keys seed their default explicitly, mirroring
               # initialize_attributes: every mapped attribute ends up
@@ -704,6 +730,9 @@ module Lutaml
               end
             end
           end
+          # Every absent plain scalar ends at nil here, where its pass
+          # through the setter would have written it.
+          instance.public_send(plan.seed, attrs) if plan.seed
           reserved = (attrs.key?(:lutaml_register) ? 1 : 0) +
             (attrs.key?("lutaml_register") ? 1 : 0)
           if given + reserved < attrs.size
@@ -713,6 +742,109 @@ module Lutaml
           end
           instance.clear_mutated_after_parse!
           instance
+        end
+
+        EMPTY_INSTANTIATE = [].freeze
+
+        # What `instantiate` needs per (class, register): where a
+        # caller's key lands among the attribute pairs, and — when every
+        # attribute is plain — the compiled seed that ends the absent
+        # ones after the pass (see compile_instantiate_seed). A class
+        # with any other attribute keeps the per-pair walk, so the seed
+        # is nil for it. Memoized beside the pairs and cleared with the
+        # writers.
+        InstantiatePlan = Struct.new(:index, :seed)
+
+        def instantiate_plan(register_id = nil)
+          (@instantiate_plans ||= {})[register_id] ||=
+            compile_instantiate_plan(register_id)
+        end
+
+        def compile_instantiate_plan(register_id)
+          pairs = instantiate_attr_pairs(register_id)
+          index = {}
+          plain = true
+          pairs.each_with_index do |(name, attr, str_name), position|
+            next if attr.derived?
+
+            index[name] = position
+            index[str_name] = position
+            plain &&= instantiate_plain_attribute?(attr, name, register_id)
+          end
+          seed = plain ? compile_instantiate_seed(register_id, pairs) : nil
+          InstantiatePlan.new(index.freeze, seed)
+        end
+
+        # The plain shape the compiled seed covers: a plain ivar name,
+        # no default and no enum values (both are method calls), not a
+        # reference (its setter casts a key), the setter in effect is the
+        # one the DSL compiled — defined together with the parsed writer,
+        # on the class or on a module it includes; a class's own setter
+        # may do anything — and the type's own cast of nil is nil, since
+        # that cast is what the absent pass wrote through the setter (a
+        # custom type may answer otherwise: an absent OnOff flag is
+        # false).
+        def instantiate_plain_attribute?(attr, name, register_id)
+          return false unless name.to_s.match?(AttributeDefinition::PLAIN_NAME) &&
+            attr.default_kind == :none && attr.options[:values].nil? &&
+            !attr.reference_type? &&
+            dsl_compiled_setter?(attr)
+
+          casted = attr.cast_value(nil, register_id)
+          if attr.collection?
+            # A collection keeps the sentinel for nil or the marker.
+            casted.nil? || Lutaml::Model::Utils.uninitialized?(casted)
+          else
+            casted.nil?
+          end
+        end
+
+        # Whether the setter in effect for an attribute is the one the
+        # DSL compiled: the DSL defines a setter and its parsed writer
+        # together, so the two share an owner and a source file — and a
+        # class's own setter, which may do anything, shares neither.
+        def dsl_compiled_setter?(attr)
+          name = attr.name
+          parsed = :"__assign_parsed_#{name}="
+          setter = :"#{name}="
+          return false unless method_defined?(parsed) && method_defined?(setter)
+
+          setter_method = instance_method(setter)
+          parsed_method = instance_method(parsed)
+          return false unless setter_method.owner.equal?(parsed_method.owner)
+
+          setter_source = setter_method.source_location
+          setter_source && setter_source[0].equal?(parsed_method.source_location[0])
+        end
+
+        # The compiled absent-key seed of a class whose attributes are
+        # all plain. Nothing in such a pass reads another attribute, so
+        # the absent ones can be ended after it: a scalar at nil, where
+        # its pass through the setter would have written it; a
+        # collection keeps the shared sentinel, as its pass would have
+        # left it. The using-default mark needs no write: it is what an
+        # untouched attribute reads as.
+        def compile_instantiate_seed(register_id, pairs)
+          register_name = (register_id || :default).to_s.gsub(/[^a-zA-Z0-9_]/, "_")
+          method_name = :"__lutaml_instantiate_absent_#{register_name}"
+          lines = pairs.filter_map do |name, attr, str_name|
+            next if attr.derived? || attr.collection?
+
+            # The marker guard is the old pass's own: a value written
+            # since the allocation stays.
+            "@#{name} = nil if @#{name}.equal?(Lutaml::Model::UninitializedClass.instance) " \
+              "&& !attrs.key?(#{name.inspect}) && !attrs.key?(#{str_name.inspect})"
+          end
+          # A class of collections has nothing to write; its seed is
+          # still the pass that leaves every absent one alone.
+
+          class_eval(<<~RUBY, __FILE__, __LINE__ + 1) # rubocop:disable Style/DocumentDynamicEvalDefinition
+            def #{method_name}(attrs)
+              #{lines.join("\n")}
+              nil
+            end
+          RUBY
+          method_name
         end
 
         # Writer method symbols for instantiate, memoized per register

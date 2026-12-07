@@ -1067,7 +1067,16 @@ _effective_register)
         # uninitialized marker becoming nil; a collection keeps the
         # shared sentinel) plus a using-default mark, which is what an
         # untouched attribute reads as anyway.
-        dispatch.eligible = !writer_rule && targets.values.all?(1)
+        # A setter of the class's own may read or write any attribute
+        # while the loop runs; the DSL's setters touch their own.
+        own_setter_rule = records.any? do |rule, record|
+          attr = record.attr
+          next false if rule.delegate || attr.nil? || record.derived
+
+          !model_class.dsl_compiled_setter?(attr)
+        end
+        dispatch.eligible = !writer_rule && !own_setter_rule &&
+          targets.values.all?(1)
         if dispatch.eligible
           dispatch.nil_seed = compile_unmatched_nil_seed(model_class, register,
                                                           mapping, rules,
@@ -1090,7 +1099,11 @@ _effective_register)
           record = records[rule]
           next unless record.unmatched_mode == :write_nil && !record.attr.collection?
 
-          "@#{rule.to} = nil unless visit.include?(#{index})"
+          # The marker guard is the per-rule replay's own (#922): a
+          # value a writer assigned stays.
+          "@#{rule.to} = nil if @#{rule.to}.equal?(" \
+            "Lutaml::Model::UninitializedClass.instance) " \
+            "unless visit.include?(#{index})"
         end
         model_class.class_eval(<<~RUBY, __FILE__, __LINE__ + 1) # rubocop:disable Style/DocumentDynamicEvalDefinition
           def #{method_name}(visit)
