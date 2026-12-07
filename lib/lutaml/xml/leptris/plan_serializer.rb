@@ -1169,6 +1169,25 @@ module Lutaml
                                 attr_prefixes && attr_prefixes[rule.name.to_s])
               end
             end
+            write_all_attributes(element, instance, plan)
+          end
+
+          # The wildcard attribute family emits after the mapped
+          # attributes (#1031): the remainder's insertion order, bare
+          # spellings — the interpretive
+          # apply_all_attributes_mappings contract.
+          def write_all_attributes(element, instance, plan)
+            rule = plan[:all_attributes_rule]
+            return unless rule
+
+            value = instance.public_send(rule.to)
+            return if value.nil? || !value.is_a?(::Hash)
+
+            value.each do |name, attr_value|
+              next if attr_value.nil?
+
+              element.set_attribute(name.to_s, attr_value.to_s)
+            end
           end
 
           def write_attribute(element, instance, name, entry, reg = nil,
