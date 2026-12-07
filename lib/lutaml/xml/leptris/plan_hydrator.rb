@@ -22,6 +22,11 @@ module Lutaml
         # Fiber-local bridge context and its nesting depth (see call).
         BRIDGE_CONTEXT_KEY = :lutaml_plan_hydrator_bridge_context
         BRIDGE_DEPTH_KEY = :lutaml_plan_hydrator_bridge_depth
+        # Fiber-local scratch pools for the per-node child buckets (see
+        # group_children): one bucket set per nesting level, none
+        # allocated per node.
+        GROUP_BUCKET_POOL = :lutaml_plan_group_bucket_pool
+        GROUP_ARRAY_POOL = :lutaml_plan_group_array_pool
 
         class << self
           # Wrappers for deferred islands bridge leptris nodes into one
@@ -100,11 +105,11 @@ module Lutaml
             buckets = if node && plan[:needs_nodes] && plan[:needs_buckets]
                         element_buckets(node, plan[:contested_names])
                       end
-            attr_kwargs = attributes_kwargs(plan, value, node, register)
-            child_kwargs, children, delegates, run_children,
-              element_children =
+            kwargs = attributes_kwargs(plan, value, node, register)
+            children, delegates, run_children, element_children =
               children_kwargs(model_class, plan, value, buckets, register,
-                              intern, node: node, parent_prefix: own_prefix)
+                              intern, node: node, parent_prefix: own_prefix,
+                                      into: kwargs)
             # A collection absent from the document keeps the
             # deserialization seed's lazy sentinel and its default mark
             # — the interpretive parse's state. The reader materializes
@@ -113,8 +118,7 @@ module Lutaml
             # TODO.max-perf/33: the bulk constructor — allocate +
             # compiled writers, from_hash semantics — measured ~30x on
             # hydration-heavy corpora versus the generic constructor.
-            attr_kwargs.update(child_kwargs)
-            instance = model_class.instantiate(attr_kwargs, register)
+            instance = model_class.instantiate(kwargs, register)
             instance.lutaml_parent = parent if parent
             instance.lutaml_root ||= parent&.lutaml_root || parent
             instance.xml_namespace_prefix = own_prefix if own_prefix
@@ -138,7 +142,7 @@ module Lutaml
               record_declaration_plan(instance, node, model_class) if declaration_plan_mode != :skip
               record_schema_location(instance, node, model_class, register)
             end
-            children.each do |child|
+            children&.each do |child|
               child.lutaml_parent = instance
               child.lutaml_root ||= instance.lutaml_root || instance
             end
@@ -450,13 +454,13 @@ module Lutaml
           # wait for the instance (their target object must exist).
           def children_kwargs(_model_class, plan, value, buckets = nil,
                               register = nil, intern = {}, node: nil,
-                              parent_prefix: nil)
+                              parent_prefix: nil, into: nil)
             register ||= Lutaml::Model::Config.default_register
             grouped, tagged, run_children = group_children(value,
                                                            plan[:row_tags])
             buckets = nil unless buckets && plan[:needs_nodes]
-            kwargs = {}
-            children = []
+            kwargs = into || {}
+            children = nil
             delegates = []
             # xsi:nil marks of the source node's children — read on the
             # first empty capture that needs them (see xsi_nil_marks).
@@ -555,7 +559,7 @@ module Lutaml
                                                           parent_prefix: parent_prefix)
                   end
                   unless items.empty?
-                    children.concat(items)
+                    (children ||= []).concat(items)
                     assign(kwargs, delegates, delegate, rule, attr,
                            attr.collection? ? items : items.first)
                   end
@@ -577,7 +581,7 @@ module Lutaml
                             **deferred_cast_options(rule))
                 end
                 unless results.empty?
-                  children.concat(results)
+                  (children ||= []).concat(results)
                   assign(kwargs, delegates, delegate, rule, attr,
                          attr.collection? ? results : results.first)
                 end
@@ -645,7 +649,7 @@ module Lutaml
                 end
                 next if items.empty?
 
-                children.concat(items)
+                (children ||= []).concat(items)
                 assign(kwargs, delegates, delegate, rule, attr,
                        attr.collection? ? items : items.first)
               end
@@ -664,10 +668,13 @@ module Lutaml
                        attr.collection? ? values : values.first)
               end
             end
-            # grouped holds the captured element rows: non-empty means
+            # grouped held the captured element rows: non-empty means
             # the source element has element children (the content
-            # shape below reads it).
-            [kwargs, children, delegates, run_children, !grouped.empty?]
+            # shape read it). The buckets go back to the pool here —
+            # every consumer above copied or read them in place.
+            element_children = !grouped.empty?
+            release_group_buckets(grouped, tagged)
+            [children, delegates, run_children, element_children]
           end
 
           # Deferred islands: raw subtrees become wrapper elements via a
@@ -967,15 +974,42 @@ module Lutaml
             nil
           end
 
+          # Per-parse scratch for the child buckets (fiber-local, one
+          # set per nesting level): a Hash for the grouped children, one
+          # for the tagged ones, and their Arrays, all cleared and
+          # reused. A fresh Hash and an Array per distinct child name
+          # per node was the parse's largest allocation line (16% GC in
+          # the post-#1351 profile).
+          def release_group_buckets(grouped, tagged)
+            arrays = (Thread.current[GROUP_ARRAY_POOL] ||= [])
+            grouped.each_value do |list|
+              list.clear
+              arrays << list
+            end
+            grouped.clear
+            if tagged
+              tagged.each_value do |list|
+                list.clear
+                arrays << list
+              end
+              tagged.clear
+            end
+            pool = (Thread.current[GROUP_BUCKET_POOL] ||= [])
+            pool << grouped
+            pool << tagged if tagged
+          end
+
           def group_children(value, row_tags = nil)
             # One crossing per subtree: names/tags/children come back in
             # parallel arrays from leptris_plan_value_children_snapshot.
             # The plan-path version gate (PlanCompiler.compile) already
             # guarantees leptris >= 1.9.273.0.
             names, tags, children = value.children_snapshot
-            grouped = {}
+            pool = (Thread.current[GROUP_BUCKET_POOL] ||= [])
+            arrays = (Thread.current[GROUP_ARRAY_POOL] ||= [])
+            grouped = pool.pop || {}
             want_tags = !row_tags.nil?
-            tagged = want_tags ? {} : nil
+            tagged = want_tags ? (pool.pop || {}) : nil
             run_children = nil
             names.each_with_index do |name, i|
               if name.nil?
@@ -986,9 +1020,9 @@ module Lutaml
               end
 
               child = children[i]
-              (grouped[name] ||= []) << child
+              (grouped[name] ||= arrays.pop || []) << child
               if want_tags && tags[i] != 0
-                (tagged[tags[i]] ||= []) << child
+                (tagged[tags[i]] ||= arrays.pop || []) << child
               end
             end
             [grouped, tagged, run_children]
