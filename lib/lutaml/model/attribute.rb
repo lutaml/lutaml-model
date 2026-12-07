@@ -1422,6 +1422,13 @@ instance_object = nil)
         # post-construction — the option-derived memos must reset here or
         # collection?/transform keep answering from the pre-restrict state.
         remove_instance_variable(:@collection_option) if defined?(@collection_option)
+        remove_instance_variable(:@collection) if defined?(@collection)
+        remove_instance_variable(:@singular) if defined?(@singular)
+        remove_instance_variable(:@custom_collection) if defined?(@custom_collection)
+        remove_instance_variable(:@collection_class) if defined?(@collection_class)
+        if defined?(@initialize_accepts_register)
+          remove_instance_variable(:@initialize_accepts_register)
+        end
         remove_instance_variable(:@transform) if defined?(@transform)
         @raw = !!@options[:raw]
         if @raw
