@@ -1438,8 +1438,11 @@ module Lutaml
           # appended (the #1164 tail).
           def interleave_runs(element, runs, doc, cdata: false)
             existing = element.children
+            # An empty run is still a run: the walk leaves an empty text
+            # node for it and spells the element as the open/close pair;
+            # dropped here, the element came out self-closing (#1355).
             nodes = runs.map do |run|
-              run.nil? || run.to_s.empty? ? nil : text_node(doc, run.to_s, cdata)
+              run.nil? ? nil : text_node(doc, run.to_s, cdata)
             end
             interleaved = [nodes[0]]
             existing.each_with_index do |child, index|
