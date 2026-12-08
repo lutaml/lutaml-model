@@ -106,22 +106,37 @@ RSpec.describe "lane parity for absent state and shared collections" do
     model.public_send(:"__lutaml_raw_#{name}")
   end
 
+  # The cross-lane contract is the OBSERVABLE state: the using-default
+  # mark and the value the getter hands out. The raw STORAGE differs by
+  # lane under the sparse deserialization seed (#1358) — the plan lane
+  # keeps no ivar for an unwritten attribute and its raw reader answers
+  # the "no data arrived" marker; the walk lane ends dense, writing nil
+  # (or the stored marker for a visit that ended without a write) — so
+  # the raw state is pinned per lane in the examples, not compared
+  # across lanes here.
   def state_of(model, names)
     names.map do |name|
-      raw = raw_of(model, name)
-      marker = if raw.equal?(Lutaml::Model::UninitializedClass.instance)
-                 :uninit
-               elsif raw.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
-                 :sentinel
-               else
-                 raw
-               end
-      [name, model.using_default?(name), marker, model.public_send(name)]
+      [name, model.using_default?(name), model.public_send(name)]
     end
   end
 
   it "ends every unmapped attribute at the plan lane's absent state, on either lane (#1354)" do
     plan_model, walk_model = both_lanes(LaneAbsentParitySpec::Shapes, "<p/>")
+
+    # The raw states answer the same "no data arrived" question on
+    # either lane (#1358): the unmapped plain attribute's raw reader
+    # answers the marker (the plan lane keeps no ivar; the walk's
+    # absent seed passes the undefined state through), and the absent
+    # collection's raw reader answers the shared sentinel. Read before
+    # the getters: a getter read materializes the collection.
+    expect(raw_of(plan_model, :plain))
+      .to be(Lutaml::Model::UninitializedClass.instance)
+    expect(raw_of(walk_model, :plain))
+      .to be(Lutaml::Model::UninitializedClass.instance)
+    expect(raw_of(walk_model, :flags))
+      .to be(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
+    expect(raw_of(plan_model, :flags))
+      .to be(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
 
     expect(state_of(walk_model, LaneAbsentParitySpec::SHAPES))
       .to eq(state_of(plan_model, LaneAbsentParitySpec::SHAPES))

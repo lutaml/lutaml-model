@@ -209,9 +209,20 @@ module Lutaml
       def init_deserialization_state(register)
         @using_default = nil
         @lutaml_register = register
+        @lutaml_sparse_state = true
         public_send(self.class.sparse_state_defaults_name!(
                       self.class.extract_register_id(register),
                     ))
+      end
+
+      # Whether this instance was seeded sparse (#1358): an attribute
+      # nothing has written keeps no ivar, so "ivar undefined" is the
+      # untouched state only here. A fresh or constructor-built instance
+      # carries no flag and keeps the dense behavior — its absent pass
+      # writes through the setters, and an explicit nil assignment is a
+      # value of its own, not an untouched state.
+      def lutaml_sparse_state?
+        @lutaml_sparse_state == true
       end
 
       # Reset attribute state to the deserialization markers, densely.
@@ -316,9 +327,15 @@ module Lutaml
         # already reads as. The dense seed's marker is a value the pass
         # replaces with nil, and every other shape (an enum's
         # materializing setter, a type whose absent cast is not nil, a
-        # class-defined setter) still goes through its writer.
+        # class-defined setter) still goes through its writer. The
+        # undefined form is sparse-seeded instances only: a fresh or
+        # constructor-built instance writes the default through its
+        # setter, so its observable state keeps the dense shape (an
+        # absent collection reads nil there, not the materialized
+        # empty array).
         if uninitialized && (raw.nil? || attribute.collection? ||
-            (raw.equal?(Lutaml::Model::UninitializedClass.instance) &&
+            (lutaml_sparse_state? &&
+             raw.equal?(Lutaml::Model::UninitializedClass.instance) &&
              !instance_variable_defined?(ATTRIBUTE_IVAR[name] ||= :"@#{name}") &&
              self.class.absent_passthrough_attributes(register_id).key?(name)))
           using_default_for(name)
@@ -415,6 +432,60 @@ module Lutaml
           ATTRIBUTE_IVAR[attribute_name] = ivar
         end
         !instance_variable_defined?(ivar)
+      end
+
+      # Put the "no data arrived" marker back for an attribute nothing
+      # has written (#1358). The omission gate's "writes nothing" relied
+      # on the dense seed having stored the marker, which the public
+      # getter then answered; the sparse seed keeps no ivar, so the
+      # marker goes back physically and the getter keeps the dense
+      # observable. Defined state — a writer's value, or a marker the
+      # seed or a replay already restored — stays.
+      #
+      # @param attribute [Lutaml::Model::Attribute] the attribute
+      # @param name [Symbol] its name
+      def lutaml_restore_unwritten_marker(attribute, name)
+        ivar = ATTRIBUTE_IVAR[name]
+        unless ivar
+          ivar = :"@#{name}"
+          ATTRIBUTE_IVAR[name] = ivar
+        end
+        return if instance_variable_defined?(ivar)
+
+        instance_variable_set(
+          ivar,
+          attribute.collection? ? LAZY_EMPTY_COLLECTION : ::Lutaml::Model::UninitializedClass.instance,
+        )
+      end
+
+      # The walk-side end of the sparse seed (#1358): every attribute
+      # the walk did not write and no compiled ender (the unvisited-nil
+      # seed, the unmapped-absent seed) ended at nil goes back to the
+      # marker the dense seed stored. The interpretive lane's public
+      # observables — the getter that answers the marker, the LML
+      # export's absent-state spelling, a named-mapping parse's
+      # untouched attributes — are pinned against the defined state, so
+      # the walk lane ends dense exactly as before; the plan lane keeps
+      # the sparse instance table. Defined attributes stay.
+      #
+      # @param register [Symbol] the register the attributes resolve in
+      def lutaml_restore_unwritten_markers(register)
+        self.class.attributes(register).each do |name, attr|
+          next unless name.to_s.match?(AttributeDefinition::PLAIN_NAME)
+
+          ivar = ATTRIBUTE_IVAR[name]
+          unless ivar
+            ivar = :"@#{name}"
+            ATTRIBUTE_IVAR[name] = ivar
+          end
+          next if instance_variable_defined?(ivar)
+
+          instance_variable_set(
+            ivar,
+            attr.collection? ? LAZY_EMPTY_COLLECTION : ::Lutaml::Model::UninitializedClass.instance,
+          )
+        end
+        nil
       end
 
       # Yields each attribute of this instance that carries content, as
@@ -704,7 +775,8 @@ module Lutaml
         end
         current = instance_variable_get(ivar)
         return current unless current.equal?(LAZY_EMPTY_COLLECTION) ||
-          (current.nil? && !instance_variable_defined?(ivar))
+          (lutaml_sparse_state? &&
+           current.nil? && !instance_variable_defined?(ivar))
         return LAZY_EMPTY_COLLECTION if frozen?
 
         instance_variable_set(ivar, [])
