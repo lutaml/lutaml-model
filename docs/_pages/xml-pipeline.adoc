@@ -633,13 +633,18 @@ nothing and that the parsed `element_order` array is frozen.
 The plan lane records `element_order` on an instance whose mapping
 declares `ordered`, `mixed_content` or a sequence, or carries a content
 row: the ordered walk replays the record, sequence validation reads the
-element names from it, and a content run's text sits in it. The
-interpretive walk records `element_order` on every instance it builds
-while tracking is on, and `attribute_order` from each instance's own
-element. A parse-built record is frozen. The interpretive writer applies
-the element order record only when the mapping is ordered and the record
-is not empty. See <<element-order-tracking>> for the switch that skips
-the records.
+element names from it, and a content run's text sits in it. A model
+whose `map_content` targets an attribute without `mixed_content` (an
+STS `xref`) records its text runs the same way, nested models
+included; `each_mixed_content` stays empty for it by design, because
+the mixed enumeration iterates only for mixed or ordered mappings, so
+a document-order consumer reads the content-mapped attribute as well
+(lutaml-model#1373). The interpretive walk records `element_order` on
+every instance it builds while tracking is on, and `attribute_order`
+from each instance's own element. A parse-built record is frozen. The
+interpretive writer applies the element order record only when the
+mapping is ordered and the record is not empty. See
+<<element-order-tracking>> for the switch that skips the records.
 
 [[lane-differences]]
 === Lane differences on record
