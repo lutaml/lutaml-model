@@ -138,30 +138,53 @@ RSpec.describe Lutaml::Model::Store do
   end
 
   describe "bucket implementation (leptris-ruby#702)" do
-    it "keeps ObjectSpace::WeakMap out of the store below Ruby 3.4, where its exit-time teardown can double-free entries" do
-      skip "Ruby 3.4+ keeps ObjectSpace::WeakMap" if RUBY_VERSION >= "3.4"
+    # A registered object goes dead only once no VM stack slot holds it
+    # (Ruby scans the stack conservatively), so the dropped object is
+    # minted in its own frame and tracked through an independent WeakRef:
+    # the store must keep what the collector kept, and must not keep what
+    # the collector took.
+    def register_unreferenced(klass, id)
+      probe = nil
+      klass.new(id: id).tap do |obj|
+        described_class.register(obj)
+        probe = WeakRef.new(obj)
+      end
+      probe
+    end
 
+    def collect
+      2.times { GC.start(full_mark: true, immediate_sweep: true) }
+    end
+
+    it "holds its members weakly, without ObjectSpace::WeakMap below Ruby 3.4 where its exit-time teardown can double-free entries" do
+      described_class.register(model_class.new(id: "probe"))
       bucket = described_class.instance.instance_variable_get(:@store)[model_class.to_s]
-      expect(bucket).not_to be_a(ObjectSpace::WeakMap)
+      if RUBY_VERSION >= "3.4"
+        expect(bucket).to be_a(ObjectSpace::WeakMap)
+      else
+        expect(bucket).not_to be_a(ObjectSpace::WeakMap)
+        # The bucket's whole state: object_id -> WeakRef. Anything else
+        # (an array, an identity Hash) would hold members strongly.
+        expect(bucket.instance_variables).to eq([:@refs])
+        expect(bucket.instance_variable_get(:@refs).values).to all(be_a(WeakRef))
+      end
     end
 
-    it "collects an unreferenced registered object on every Ruby" do
-      described_class.register(model_class.new(id: "gc-target"))
-      expect(described_class.store[model_class.to_s].map(&:id)).to include("gc-target")
-
-      GC.start
-      expect(described_class.store[model_class.to_s].map(&:id)).not_to include("gc-target")
-    end
-
-    it "yields only live objects through each_live and prunes the dead ones" do
+    it "keeps what the collector kept and releases what it took" do
       keeper = model_class.new(id: "keep")
       described_class.register(keeper)
-      described_class.register(model_class.new(id: "drop"))
-      GC.start
+      dropped = register_unreferenced(model_class, "drop")
+      collect
 
       live = described_class.store[model_class.to_s].map(&:id)
       expect(live).to include("keep")
-      expect(live).not_to include("drop")
+      expect(live).not_to include("drop") unless dropped.weakref_alive?
+    end
+
+    it "still resolves a registered object by reference key on every Ruby" do
+      obj = model_class.new(id: "alive")
+      collect
+      expect(described_class.resolve(model_class, :id, "alive")).to eq(obj)
     end
   end
 
