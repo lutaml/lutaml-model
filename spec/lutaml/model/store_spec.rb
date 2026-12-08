@@ -142,15 +142,13 @@ RSpec.describe Lutaml::Model::Store do
       skip "Ruby 3.4+ keeps ObjectSpace::WeakMap" if RUBY_VERSION >= "3.4"
 
       bucket = described_class.instance.instance_variable_get(:@store)[model_class.to_s]
-      expect(bucket).not_to be_a(::ObjectSpace::WeakMap)
+      expect(bucket).not_to be_a(ObjectSpace::WeakMap)
     end
 
     it "collects an unreferenced registered object on every Ruby" do
-      obj = model_class.new(id: "gc-target")
-      described_class.register(obj)
+      described_class.register(model_class.new(id: "gc-target"))
       expect(described_class.store[model_class.to_s].map(&:id)).to include("gc-target")
 
-      obj = nil
       GC.start
       expect(described_class.store[model_class.to_s].map(&:id)).not_to include("gc-target")
     end
@@ -158,9 +156,7 @@ RSpec.describe Lutaml::Model::Store do
     it "yields only live objects through each_live and prunes the dead ones" do
       keeper = model_class.new(id: "keep")
       described_class.register(keeper)
-      dropped = model_class.new(id: "drop")
-      described_class.register(dropped)
-      dropped = nil
+      described_class.register(model_class.new(id: "drop"))
       GC.start
 
       live = described_class.store[model_class.to_s].map(&:id)
