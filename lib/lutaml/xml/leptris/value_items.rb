@@ -16,11 +16,13 @@ module Lutaml
       # the same shape without touching the value.
       #
       # The contract for model attribute values — arrays (the
-      # collection getters return plain Arrays), nil, and one item
-      # otherwise — exactly matches what Array() did for them. A value
-      # that carries to_ary/to_a (neither model values nor the
-      # collection getters do) would now be yielded as the single item;
-      # nothing in the plan lanes feeds such a value.
+      # collection getters return plain Arrays), custom Collection
+      # objects (a Lutaml::Model::Collection subclass, whose items are
+      # the collection's own — Array() unwrapped them through to_a),
+      # nil, and one item otherwise — matches what Array() did for
+      # them. A value that carries to_ary/to_a but is neither of those
+      # would now be yielded as the single item; nothing else in the
+      # plan lanes feeds such a value.
       module ValueItems
         module_function
 
@@ -28,6 +30,8 @@ module Lutaml
         def each_item(value, &block)
           if value.is_a?(::Array)
             value.each(&block)
+          elsif value.is_a?(::Lutaml::Model::Collection)
+            value.items.each(&block)
           elsif !value.nil?
             yield(value)
           end
@@ -36,6 +40,7 @@ module Lutaml
         # The item count of the value's array shape.
         def item_count(value)
           return value.length if value.is_a?(::Array)
+          return value.items.length if value.is_a?(::Lutaml::Model::Collection)
           return 0 if value.nil?
 
           1
@@ -45,6 +50,7 @@ module Lutaml
         # end (Array(value)[index] without the Array).
         def item_at(value, index)
           return value[index] if value.is_a?(::Array)
+          return value.items[index] if value.is_a?(::Lutaml::Model::Collection)
 
           value if index.zero? && !value.nil?
         end
@@ -53,6 +59,7 @@ module Lutaml
         # that need one; allocation only for the singular shape.
         def items(value)
           return value if value.is_a?(::Array)
+          return value.items if value.is_a?(::Lutaml::Model::Collection)
           return [] if value.nil?
 
           [value]
