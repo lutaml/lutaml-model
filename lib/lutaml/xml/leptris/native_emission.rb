@@ -55,6 +55,40 @@ module Lutaml
         OP_BUFFER_BASE_KEY =
           :lutaml_model_leptris_native_emission_op_buffer_base
 
+        # The absolute slot numbering of ONE emission: op plan_index
+        # values are slots in the root descriptor's numbering, so the
+        # map is built once at the root and threaded down the
+        # recursion — a per-plan layout numbers its own subtree from
+        # zero, which hands the engine a plan_index addressing the
+        # parent's plan (see flat_graph_for). `emission` names the tree
+        # world the map is keyed by: the emission lane materializes its
+        # own trees, the flat lane keys the plans' own.
+        class SlotGraph
+          def initialize(slots, emission)
+            @slots = slots
+            @emission = emission
+          end
+
+          def [](tree)
+            @slots[tree]
+          end
+
+          # Whether the map is keyed by the emission lane's materialized
+          # trees rather than the plans' own.
+          def emission?
+            @emission
+          end
+
+          # The map's key for a child plan in this graph's world.
+          def tree_for(plan, register)
+            if @emission
+              NativeEmission.emission_tree_for(plan, register)
+            else
+              plan[:tree]
+            end
+          end
+        end
+
         class << self
           # plan: the compiled plan; instance: the emitting instance.
           # A nil instance runs the static checks only.
@@ -224,7 +258,22 @@ module Lutaml
           # it. The identity map mirrors that numbering exactly —
           # op plan_index values are these absolute slots.
           def emission_graph_for(plan, register)
-            slot_map(emission_tree_for(plan, register))
+            SlotGraph.new(slot_map(emission_tree_for(plan, register)), true)
+          end
+
+          # The flat lane's absolute slot numbering: the parse
+          # descriptor's own, the same identity-memoized pre-order
+          # slot_map is the SSOT of, rooted at the plan the ops are
+          # built against. A nested row's child plan used to be located
+          # through the per-plan flat layout, whose slots restart at
+          # zero for every subtree — so a grandchild's op plan_index
+          # named its grandparent's plan and every element from depth 3
+          # down spelled the depth-2 row's name (the lane-divergence
+          # audit, lutaml-model#1360). Memoized on the plan: the tree and
+          # the plans it references are the plan's own, so the numbering
+          # cannot change under it.
+          def flat_graph_for(plan)
+            plan[:flat_graph] ||= SlotGraph.new(slot_map(plan[:tree]), false)
           end
 
           # THE slot numbering (leptris#1966 SSOT): every consumer
@@ -558,8 +607,10 @@ module Lutaml
               buf[len][:row_index] = ROOT_ROW
               graph = if emission_lane?(plan, instance)
                         emission_graph_for(plan, register)
+                      else
+                        flat_graph_for(plan)
                       end
-              root_index = graph ? graph[emission_tree_for(plan, register)] : 0
+              root_index = graph[graph.tree_for(plan, register)]
               len = if plan[:ordered] && !instance.element_order.nil?
                       emit_ordered(buf, len + 1, instance, plan, register,
                                    root_index, graph)
@@ -819,13 +870,13 @@ module Lutaml
                   child_plan = child_plans[item.class] ||
                     (child_plans[item.class] =
                        PlanCompiler.compile(item.class, register))
-                  child_index =
-                    if graph
-                      tree = emission_tree_for(child_plan, register)
-                      graph[tree]
-                    else
-                      flat_layout_for(plan, instance, register)[row_index]&.last
-                    end
+                  child_index = if graph.emission?
+                                  graph[graph.tree_for(child_plan, register)]
+                                else
+                                  graph[graph.tree_for(child_plan, register)] ||
+                                    flat_layout_for(plan, instance,
+                                                    register)[row_index]&.last
+                                end
                   next unless child_index
 
                   op_slot(buf, len)
@@ -995,13 +1046,12 @@ module Lutaml
                   child_plan = child_plans[item.class] ||
                     (child_plans[item.class] =
                        PlanCompiler.compile(item.class, register))
-                  child_index =
-                    if graph
-                      tree = emission_tree_for(child_plan, register)
-                      graph[tree]
-                    else
-                      layout[row_index]&.last
-                    end
+                  child_index = if graph.emission?
+                                  graph[graph.tree_for(child_plan, register)]
+                                else
+                                  graph[graph.tree_for(child_plan, register)] ||
+                                    layout[row_index]&.last
+                                end
                   next unless child_index
 
                   op_slot(buf, len)

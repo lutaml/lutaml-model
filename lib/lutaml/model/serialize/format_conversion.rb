@@ -240,16 +240,43 @@ module Lutaml
           return nil unless root.name == plan[:tree][:name]
           return nil if Lutaml::Xml::Leptris::PlanHydrator.xsi_nil_below_root?(root)
 
-          Lutaml::Xml::Leptris::PlanHydrator.call(self, plan,
-                                         plan[:descriptor].walk(root),
-                                         node: root,
-                                         register: register,
-                                         declaration_plan_mode:
-                                           options.fetch(
-                                             :import_declaration_plan, :eager
-                                           ))
+          instance = Lutaml::Xml::Leptris::PlanHydrator.call(self, plan,
+                                                             plan[:descriptor].walk(root),
+                                                             node: root,
+                                                             register: register,
+                                                             declaration_plan_mode:
+                                                               options.fetch(
+                                                                 :import_declaration_plan, :eager
+                                                               ))
+          record_document_metadata(instance, data, options, adapter)
+          instance
         rescue ::Leptris::XML::ParseError => e
           raise Lutaml::Model::InvalidFormatError.new(:xml, e.message)
+        end
+
+        # The document metadata a round trip replays: the interpretive
+        # parse records the encoding and the doctype in validate_document
+        # and the XML declaration in apply_xml_mapping. The plan lane
+        # parses ahead of both, so a plan-hydrated root re-emitted without
+        # the prolog the interpretive writer replays — the declaration and
+        # doctype rows of the lane-divergence audit (#1360). Public on the
+        # class: the direct consumer surface (PlanWalk) records the same
+        # metadata as from_xml's fast path.
+        #
+        # A declaration is recorded only when the input had one: the
+        # declaration-absent marker is a walk-side bookkeeping record with
+        # no writer behavior (no declaration means no prolog either way),
+        # and the writer's declaration state participates in the stored
+        # plan's root re-declaration — carrying the marker would change
+        # the output of declaration-absent documents.
+        def record_document_metadata(instance, data, options = {}, adapter = nil)
+          source = data.to_s
+          declaration = Lutaml::Xml::DeclarationHandler.extract_xml_declaration(source)
+          instance.xml_declaration = declaration if declaration[:had_declaration]
+          adapter ||= Lutaml::Model::Config.adapter_for(:xml)
+          doctype = adapter&.extract_doctype_from_xml(source)
+          instance.doctype = doctype if doctype
+          instance.encoding = Lutaml::Xml::Document.encoding(source, options)
         end
 
         def leptris_strict_kwargs

@@ -96,9 +96,13 @@ Round trips keep what the parsed root declared. Every namespace the
 source declared on the root is declared again — an extra vocabulary the
 document carried, the prefix a captured raw fragment spells, or a
 second prefix a default-namespace root bound its own namespace to —
-exactly as the standard pipeline keeps them. A `render_nil` element
-spells `xsi:nil`, and a constructed document declares the `xsi` prefix
-for it on the root (a parsed one already carries the declaration).
+exactly as the standard pipeline keeps them. The document prolog round
+trips too: the input's XML declaration and DOCTYPE are recorded on the
+parsed root and re-emitted, and a `from_xml` root carries the source
+encoding, as the standard pipeline's parsed roots do. A `render_nil`
+element spells `xsi:nil`, and a constructed document declares the `xsi`
+prefix for it on the root (a parsed one already carries the
+declaration).
 
 Parsing strictness is a property of the lane unless you ask for
 otherwise: the leptris plan lane parses strictly (malformed input
