@@ -571,8 +571,8 @@ module Lutaml
                                 rule, attr, value, doc, reg, scope, ns_ctx)
               when :nested, :ordered_deferred
                 name = row_name(rule, spelling)
-                items = Array(value)
-                placeholder = placeholder_for(rule, value) if items.empty?
+                placeholder = placeholder_for(rule, value) if
+                  ValueItems.item_count(value).zero?
                 if placeholder
                   form = spelled_form(ns_index[name] || inherited_ns,
                                       inherited_ns, plan)
@@ -582,13 +582,16 @@ module Lutaml
                                                 plan),
                            scope, ns_ctx)
                 end
-                items.each do |item|
+                ValueItems.each_item(value) do |item|
                   next unless item
 
-                  # Keyed by [class, row name]: distinct rows (sz, szCs)
-                  # can share one class with different root names.
-                  child_plan = nested_plans[[item.class, name]] ||
-                    (nested_plans[[item.class, name]] = PlanCompiler.compile(item.class, reg))
+                  # Keyed by the member class alone: the compiled plan
+                  # is a function of (class, register), and the row's
+                  # own wire name is spelled separately — the old
+                  # [class, name] pair minted one Array per emitted
+                  # nested item (round-9 emission audit, #1359).
+                  child_plan = nested_plans[item.class] ||
+                    (nested_plans[item.class] = PlanCompiler.compile(item.class, reg))
                   row_ns = nested_child_ns(child_plan, ns_index[name],
                                            inherited_ns, plan[:tree][:ns],
                                            rule)
@@ -616,14 +619,16 @@ module Lutaml
                   end
                 end
               when :raw
-                Array(value).each { |raw| element.add_child(raw.to_s) }
+                ValueItems.each_item(value) do |raw|
+                  element.add_child(raw.to_s)
+                end
               when :child_deferred
                 # A plan-less child carrying a value (a cycle point
                 # with data, e.g. bibliography's Author → author):
                 # the interpretive serializer owns the model — the
                 # plan lane has no faithful spelling for it. Empty
                 # deferred rows ride the fast lane untouched.
-                return nil unless Array(value).empty?
+                return nil unless ValueItems.item_count(value).zero?
               when :content, :content_deferred
                 if value.is_a?(::Array)
                   # The interpretive apply_mixed_content: the runs
@@ -653,6 +658,11 @@ module Lutaml
             end
           end
 
+          # Member class -> compiled child plan. The plan is a function
+          # of (class, register) alone; the row's wire name is spelled
+          # separately, so the memo key is the class itself (a key
+          # Array per emitted item was the round-9 audit's DOM-lane
+          # finding, #1359).
           def nested_plans_for(plan)
             plan[:nested_plans] ||= {}
           end
@@ -696,10 +706,35 @@ module Lutaml
             cache[inherited_ns] = [rows_by_name, name_keys]
           end
 
+          # Per-attr-row wire name and [rule, attr, delegate] entry —
+          # static per compiled plan; the attribute walks used to pair
+          # them up per element (name string, entry Array and lookup
+          # Hash on every element of the document — round-9 emission
+          # audit, #1359).
+          def attr_row_entries_for(plan)
+            plan[:attr_row_entries] ||= plan[:attr_rows].map do |rule, attr, _sp, delegate|
+              [rule.name.to_s, [rule, attr, delegate]]
+            end
+          end
+
+          def attr_rows_by_name_for(plan)
+            plan[:attr_rows_by_name] ||= attr_row_entries_for(plan)
+              .each_with_object({}) do |(name, entry), h|
+                h[name] = entry
+              end
+          end
+
+          def attr_row_names_for(plan)
+            plan[:attr_row_names] ||= attr_row_entries_for(plan).map(&:first)
+          end
+
           # leptris#1941: the ordered-layout helpers are shared with
           # NativeEmission's element_order replay — public class-method
-          # surface (everything below stays private).
-          public :ns_index_for, :nested_plans_for, :ordered_layout_for
+          # surface (everything below stays private). The attr-row memos
+          # serve the ops lane's attribute ops (same reason).
+          public :ns_index_for, :nested_plans_for, :ordered_layout_for,
+                 :attr_row_entries_for, :attr_rows_by_name_for,
+                 :attr_row_names_for
 
           # Element_order-driven emission (the interpretive order
           # applier's contract): text runs and comments verbatim, each
@@ -760,9 +795,7 @@ module Lutaml
             content_attr = content_entry && content_entry[1]
             content_value = content_attr &&
               value_of(instance, content_attr, content_entry[4])
-            text_node_count = order.count do |o|
-              order_entry?(o) && o.type == "Text"
-            end
+            text_node_count = order.count { |o| order_entry?(o) && o.type == "Text" }
             use_content_index = content_value.is_a?(Array) &&
               content_value.length == text_node_count
             content_cdata = content_entry && content_entry[0].cdata
@@ -807,14 +840,14 @@ module Lutaml
                 spelled = spell(ns_ctx, object.name, row_ns)
                 case kind
                 when :collection_native, :collection_cb
-                  items = Array(value)
                   index = element_indices[dispatch_key]
-                  if index < items.length
+                  if index < ValueItems.item_count(value)
                     element_indices[dispatch_key] += 1
-                    next if items[index].nil? && nil_omitted?(row_rule)
+                    next if ValueItems.item_at(value, index).nil? &&
+                      nil_omitted?(row_rule)
 
                     qualify!(add_leaf(element, spelled,
-                                      scalar_text(items[index], attr, reg), doc,
+                                      scalar_text(ValueItems.item_at(value, index), attr, reg), doc,
                                       attrs: row_rule.when_attribute, cdata: row_rule.cdata),
                              row_ns, blank, scope, ns_ctx)
                   elsif index.zero? && (placeholder = placeholder_for(row_rule, value))
@@ -827,10 +860,9 @@ module Lutaml
                 when :nested, :ordered_deferred
                   item = if attr.collection?
                            index = element_indices[dispatch_key]
-                           items = Array(value)
-                           if index < items.length
+                           if index < ValueItems.item_count(value)
                              element_indices[dispatch_key] += 1
-                             items[index]
+                             ValueItems.item_at(value, index)
                            elsif index.zero? &&
                                (placeholder = placeholder_for(row_rule, value))
                              element_indices[dispatch_key] += 1
@@ -854,17 +886,16 @@ module Lutaml
                     next
                   end
 
-                  child_plan = nested_plans_for(plan)[[item.class, object.name]] ||
-                    (nested_plans_for(plan)[[item.class, object.name]] = PlanCompiler.compile(item.class, reg))
+                  # Class-keyed memo — see #build's nested case (#1359).
+                  child_plan = nested_plans_for(plan)[item.class] ||
+                    (nested_plans_for(plan)[item.class] = PlanCompiler.compile(item.class, reg))
                   child_ns = nested_child_ns(child_plan, row_ns, inherited_ns,
                                              plan[:tree][:ns], row_rule)
                   own_ns = child_ns.equal?(child_plan[:tree][:ns])
                   child_ns = ns_ctx.nested_form(item, child_plan) if ns_ctx && own_ns
                   return nil unless child_ns
 
-                  child = element.create_child(
-                    spell(ns_ctx, object.name, child_ns),
-                  )
+                  child = element.create_child(spell(ns_ctx, object.name, child_ns))
                   # A child model's own namespace (reached over the row's
                   # bare match form) is not the row's blank spelling.
                   child_scope = subtree_scope(
@@ -896,7 +927,7 @@ module Lutaml
                 when :child_deferred
                   # Valued cycle-point children: interpretive lane (see
                   # build).
-                  return nil unless Array(value).empty?
+                  return nil unless ValueItems.item_count(value).zero?
                 when :scalar
                   placeholder = placeholder_for(row_rule, value)
                   next if placeholder.nil? && value.nil?
@@ -1051,7 +1082,7 @@ module Lutaml
             return 0 if value.nil?
             return 1 unless attr.collection?
 
-            Array(value).length
+            ValueItems.item_count(value)
           end
 
           # OrderReconciler fallback: element rules the reconciled order
@@ -1086,7 +1117,7 @@ module Lutaml
                 next
               end
 
-              Array(value).each do |item|
+              ValueItems.each_item(value) do |item|
                 next if item.nil? && nil_omitted?(row_rule)
 
                 case kind
@@ -1099,9 +1130,10 @@ module Lutaml
                 when :nested, :ordered_deferred
                   next if item.nil?
 
+                  # Class-keyed memo — see #build's nested case (#1359).
                   child_plan =
-                    nested_plans_for(plan)[[item.class, name]] ||
-                    (nested_plans_for(plan)[[item.class, name]] =
+                    nested_plans_for(plan)[item.class] ||
+                    (nested_plans_for(plan)[item.class] =
                        PlanCompiler.compile(item.class, reg))
                   child_ns = nested_child_ns(child_plan, ns_form, inherited_ns,
                                              plan[:tree][:ns], row_rule)
@@ -1128,7 +1160,8 @@ module Lutaml
                 end
               end
               # Valued cycle-point rows keep the walk's contract.
-              return nil if kind == :child_deferred && !Array(value).empty?
+              return nil if kind == :child_deferred &&
+                !ValueItems.item_count(value).zero?
             end
             true
           end
@@ -1146,42 +1179,48 @@ module Lutaml
             # the capability check mirrors should_use_element_order? (#1232).
             recorded = instance.respond_to?(:attribute_order) &&
               instance.attribute_order
-            attr_prefixes = nil
-            if ns_ctx && !(plan[:tree][:attributes] || []).empty?
-              attr_prefixes = {}
-              (plan[:tree][:attributes] || []).each do |a|
-                form = a[:ns].is_a?(Hash) ? a[:ns] : nil
-                # Namespaced attributes always spell prefixed (W3C:
-                # attributes cannot use the default namespace) — the
-                # interpretive writer emits the type namespace's own
-                # prefix even when the element hoists the same URI as
-                # the default namespace (updateFields w:val under
-                # xmlns="...").
-                attr_prefixes[a[:name]] =
-                  if form
-                    form[:prefix] || ns_ctx.prefix_for(form[:exact])
-                  end
-              end
-            end
+            attr_prefixes = attr_prefixes_for(plan, ns_ctx)
             if recorded && !recorded.empty?
-              by_name = {}
-              plan[:attr_rows].each do |rule, attr, _sp, delegate|
-                by_name[rule.name.to_s] = [rule, attr, delegate]
-              end
-              names = recorded |
-                plan[:attr_rows].map { |rule, _a, _s, _d| rule.name.to_s }
+              by_name = attr_rows_by_name_for(plan)
+              names = recorded | attr_row_names_for(plan)
               names.each do |name|
                 write_attribute(element, instance, name, by_name[name],
                                 reg, attr_prefixes && attr_prefixes[name])
               end
             else
-              plan[:attr_rows].each do |rule, attr, _sp, delegate|
-                write_attribute(element, instance, rule.name.to_s,
-                                [rule, attr, delegate], reg,
-                                attr_prefixes && attr_prefixes[rule.name.to_s])
+              attr_row_entries_for(plan).each do |name, entry|
+                write_attribute(element, instance, name, entry, reg,
+                                attr_prefixes && attr_prefixes[name])
               end
             end
             write_all_attributes(element, instance, plan)
+          end
+
+          # The spelled prefix for each of the plan's attribute rows
+          # under this emission's namespace context. Both inputs are
+          # static per emission (the plan's attribute rows and the
+          # context's hoisted bindings), so the map is built once per
+          # (plan, context) instead of once per element.
+          def attr_prefixes_for(plan, ns_ctx)
+            return nil unless ns_ctx
+            return nil if (plan[:tree][:attributes] || []).empty?
+
+            cache = (plan[:attr_prefixes] ||= {}.compare_by_identity)
+            return cache[ns_ctx] if cache.key?(ns_ctx)
+
+            cache[ns_ctx] = plan[:tree][:attributes].each_with_object({}) do |a, h|
+              form = a[:ns].is_a?(Hash) ? a[:ns] : nil
+              # Namespaced attributes always spell prefixed (W3C:
+              # attributes cannot use the default namespace) — the
+              # interpretive writer emits the type namespace's own
+              # prefix even when the element hoists the same URI as
+              # the default namespace (updateFields w:val under
+              # xmlns="...").
+              h[a[:name]] =
+                if form
+                  form[:prefix] || ns_ctx.prefix_for(form[:exact])
+                end
+            end
           end
 
           # The wildcard attribute family emits after the mapped
@@ -1320,11 +1359,20 @@ module Lutaml
             end
           end
 
-          # The scope a nested child's subtree is built under.
+          # The scope a nested child's subtree is built under. A fresh
+          # copy isolates the subtree's opt-out marker; when nothing
+          # changed, the copy is the child's only purpose — a scope with
+          # no root default in scope can never have it flipped (the
+          # blank branch of #qualify! keys on root_default), so sharing
+          # the unchanged parent scope is observationally identical and
+          # skips one BlankScope per element (round-9 audit, #1359).
           def subtree_scope(scope, changed)
-            changed || BlankScope.new(scope.root_default, scope.blank,
-                                      scope.pretty, default: scope.default,
-                                                    prefixes: scope.prefixes)
+            return changed if changed
+            return scope if !scope.root_default && !scope.blank
+
+            BlankScope.new(scope.root_default, scope.blank, scope.pretty,
+                           default: scope.default,
+                           prefixes: scope.prefixes)
           end
 
           def add_leaf(element, name, value, doc, attrs: nil, cdata: false,
@@ -1366,15 +1414,15 @@ module Lutaml
           # or nothing.
           def emit_collection(element, spelled, ns_form, blank, rule, attr,
                               value, doc, reg, scope, ns_ctx)
-            items = Array(value)
-            if items.empty? && (placeholder = placeholder_for(rule, value))
+            if ValueItems.item_count(value).zero? &&
+                (placeholder = placeholder_for(rule, value))
               return qualify!(add_leaf(element, spelled, nil, doc,
                                        attrs: rule.when_attribute,
                                        xsi_nil: placeholder == :xsi_nil),
                               ns_form, blank, scope, ns_ctx)
             end
 
-            items.each do |item|
+            ValueItems.each_item(value) do |item|
               next if item.nil? && nil_omitted?(rule)
 
               qualify!(add_leaf(element, spelled,
@@ -1488,11 +1536,21 @@ module Lutaml
           # registered format serializer. The interpretive writer calls
           # those hooks (serialize_custom_value, from_format); the plan
           # lanes must too — or decline the shape.
+          #
+          # The verdict is probed through Module#instance_method and
+          # Object#method, two allocations per probe, so it is memoized
+          # per type. `||=` was the wrong memo: the common answer is
+          # FALSE (a plain :string/:integer type hooks nothing), and
+          # `false ||= ...` reprobes on every call — two allocations per
+          # emitted scalar row, the second-largest site of the round-9
+          # emission audit (#1359). Keyed lookup stores false.
           def custom_xml_type?(type)
             return false unless type.is_a?(Class) &&
               type < ::Lutaml::Model::Type::Value
 
-            CUSTOM_XML_TYPE[type] ||=
+            return CUSTOM_XML_TYPE[type] if CUSTOM_XML_TYPE.key?(type)
+
+            CUSTOM_XML_TYPE[type] =
               !type.instance_method(:to_xml).owner.equal?(
                 ::Lutaml::Model::Type::Value,
               ) ||

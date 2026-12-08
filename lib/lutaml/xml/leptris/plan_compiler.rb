@@ -78,6 +78,13 @@ module Lutaml
           end
         end.cache
 
+        # Compiled-plan lookup keys, per model class: [class, register]
+        # minted once per pair instead of per compile call. The hit path
+        # is the hot one (every nested row of every emission consults
+        # it), and the flat key cost one Array per call — the round-9
+        # emission audit's #1359 finding on child-heavy documents.
+        COMPILE_KEYS = {}.compare_by_identity
+
         class << self
           # Drop every compiled plan of a model class: its caches were
           # cleared (Serialization#clear_cache).
@@ -88,6 +95,7 @@ module Lutaml
               PLAN_CACHE.delete(key)
               PLAN_SIGNATURES.delete(key)
             end
+            COMPILE_KEYS.delete(model_class)
             nil
           end
 
@@ -108,14 +116,18 @@ module Lutaml
               model_class, register
             )
 
-            key = [model_class, register]
-            # A late-added attribute or rule (the XMI extension loader
-            # re-runs the xml DSL on a defined class) must reach the plan:
-            # the compiled shape is checked against the class's current
-            # attribute and rule counts.
-            signature = plan_signature(model_class, register)
+            key = (COMPILE_KEYS[model_class] ||= {})[register] ||=
+              [model_class, register]
+            # The signature pair is compared elementwise against the
+            # class's current shape (attribute count, rule count) —
+            # plan_signature builds it, the hot hit path reads the two
+            # counts and compares without minting the Array.
+            signature = PLAN_SIGNATURES[key]
             if PLAN_CACHE.key?(key)
-              return PLAN_CACHE[key] if PLAN_SIGNATURES[key] == signature
+              return PLAN_CACHE[key] if signature &&
+                signature[0] == model_class.attributes(register).size &&
+                signature[1] ==
+                  model_class.mappings_for(:xml, register)&.mappings(register)&.size
 
               # The class changed under its compiled plan (the XMI
               # extension loader re-runs the xml DSL on a defined class):
@@ -139,7 +151,7 @@ module Lutaml
             stack.push(key)
             begin
               PLAN_CACHE[key] = plan = build(model_class, register)
-              PLAN_SIGNATURES[key] = signature
+              PLAN_SIGNATURES[key] = plan_signature(model_class, register)
             ensure
               stack.pop
             end

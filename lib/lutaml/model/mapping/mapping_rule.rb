@@ -256,32 +256,38 @@ module Lutaml
         Lutaml::Model::UninitializedClass.instance
       end
 
-      def render_nil?(options = {})
+      # The render/treat predicates take the same optional override Hash
+      # as #value_map (nil = no overrides), for the same reason: the
+      # argument-less form is a per-row read.
+      def render_nil?(options = nil)
         value_map(:to, options)[:nil] != :omitted
       end
 
-      def render_empty?(options = {})
+      def render_empty?(options = nil)
         value_map(:to, options)[:empty] != :omitted
       end
 
-      def render_omitted?(options = {})
+      def render_omitted?(options = nil)
         value_map(:to, options)[:omitted] != :omitted
       end
 
-      def treat_nil?(options = {})
-        return @treat_nil_flag unless options[:nil] || options[:empty] || options[:omitted]
+      def treat_nil?(options = nil)
+        return @treat_nil_flag unless options &&
+          (options[:nil] || options[:empty] || options[:omitted])
 
         value_map(:from, options)[:nil] != :omitted
       end
 
-      def treat_empty?(options = {})
-        return @treat_empty_flag unless options[:nil] || options[:empty] || options[:omitted]
+      def treat_empty?(options = nil)
+        return @treat_empty_flag unless options &&
+          (options[:nil] || options[:empty] || options[:omitted])
 
         value_map(:from, options)[:empty] != :omitted
       end
 
-      def treat_omitted?(options = {})
-        return @treat_omitted_flag unless options[:nil] || options[:empty] || options[:omitted]
+      def treat_omitted?(options = nil)
+        return @treat_omitted_flag unless options &&
+          (options[:nil] || options[:empty] || options[:omitted])
 
         value_map(:from, options)[:omitted] != :omitted
       end
@@ -416,10 +422,15 @@ context = nil, pre_cast: false)
         @value_map
       end
 
-      def value_map(key, options = {})
+      # `options` defaults to nil rather than {}: the one-argument form
+      # is the serialization hot path (render policy reads, once per
+      # emitted row), and a fresh empty Hash per call was pure churn —
+      # the round-9 emission audit measured two per row on the plan
+      # lane (#1359). Callers pass a Hash only when overriding.
+      def value_map(key, options = nil)
         # Fast path: when no overrides, return cached value directly
         # Callers MUST NOT mutate the returned hash
-        if !options[:nil] && !options[:empty] && !options[:omitted]
+        if !options || (!options[:nil] && !options[:empty] && !options[:omitted])
           return @value_map[key]
         end
 

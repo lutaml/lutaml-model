@@ -354,7 +354,7 @@ module Lutaml
                 # the OOXML bibliography's Author→author recursion).
                 # Empty deferred rows ride the native lane untouched.
                 value = value_of(instance, attr, delegate)
-                return false unless Array(value).empty?
+                return false unless ValueItems.item_count(value).zero?
 
                 next
               end
@@ -362,7 +362,14 @@ module Lutaml
 
               declared_type = _type || attr.type(register)
               value = value_of(instance, attr, delegate)
-              Array(value).each do |item|
+              # Every item that passes the instance_of? guard below is of
+              # the declared class, so its compiled plan is ONE lookup
+              # for the whole row: resolved on the first item instead of
+              # per item (the walk visits every value of the document,
+              # so a per-item compile cost two Arrays per nested member
+              # on every to_xml — the round-9 emission audit, #1359).
+              child_plan = nil
+              ValueItems.each_item(value) do |item|
                 next unless item
 
                 # A value of another class than the row's declared type
@@ -376,7 +383,7 @@ module Lutaml
                 # plan (nested_plans[[item.class, name]]) — the gate
                 # must gate exactly what emit emits. Unknown classes
                 # refuse here: the doc takes the DOM lane.
-                child_plan = PlanCompiler.compile(item.class, register)
+                child_plan ||= PlanCompiler.compile(item.class, register)
                 return false unless child_plan
                 return false if blank_opt_out_unspellable?(child_plan, item)
                 return false unless subtree_gate_ok?(child_plan, item,
@@ -736,8 +743,6 @@ module Lutaml
               content_value.length == text_node_count
             text_node_index = 0
             element_indices = ::Hash.new(0)
-            nested_plans =
-              ::Lutaml::Xml::Leptris::PlanSerializer.nested_plans_for(plan)
 
             order.each do |object|
               case object.type
@@ -790,25 +795,28 @@ module Lutaml
                 case kind
                 when :collection_native, :collection_cb
                   index = element_indices[dispatch_key]
-                  items = Array(value)
-                  next unless index < items.length
+                  next unless index < ValueItems.item_count(value)
 
                   element_indices[dispatch_key] = index + 1
                   len = scalar_op(buf, len, my_index, row_index, attr,
-                                  items[index], register)
+                                  ValueItems.item_at(value, index), register)
                 when :nested, :ordered_deferred
                   item = if attr.collection?
                            index = element_indices[dispatch_key]
                            element_indices[dispatch_key] = index + 1
-                           Array(value)[index]
+                           ValueItems.item_at(value, index)
                          else
                            value
                          end
                   next unless item
 
-                  child_plan =
-                    nested_plans[[item.class, name]] ||
-                    (nested_plans[[item.class, name]] =
+                  # Per-(row, member class) memo, like the unordered
+                  # walk: the [class, name] pair key minted an Array per
+                  # emitted ordered child (round-9 audit, #1359), and
+                  # the compiled plan depends on the class alone.
+                  child_plans = child_plans_for(plan, row_index)
+                  child_plan = child_plans[item.class] ||
+                    (child_plans[item.class] =
                        PlanCompiler.compile(item.class, register))
                   child_index =
                     if graph
@@ -844,7 +852,7 @@ module Lutaml
                   # (the <b:Author/> empty-shell loss,
                   # lutaml-model#1130: Author's self-referential row
                   # is a cycle point INSIDE an ordered plan).
-                  Array(value).each do |item|
+                  ValueItems.each_item(value) do |item|
                     next unless item
 
                     root = item.class.mappings_for(:xml, register)
@@ -931,7 +939,7 @@ module Lutaml
                                 register)
                 end
               when :collection_native, :collection_cb
-                Array(value).each do |item|
+                ValueItems.each_item(value) do |item|
                   len = scalar_op(buf, len, my_index, row_index, attr, item,
                                 register)
                 end
@@ -948,7 +956,7 @@ module Lutaml
                 # interpretive writer performs — so anything else
                 # bails the lane (the DOM ordered lane bails on
                 # valued cycle points identically).
-                Array(value).each do |item|
+                ValueItems.each_item(value) do |item|
                   next unless item
 
                   root = item.class.mappings_for(:xml, register)
@@ -972,7 +980,7 @@ module Lutaml
                 # lands here (the gate refuses it: the runs interleave
                 # with the element children); the ordered lane's
                 # unordered leaves do.
-                Array(value).each do |run|
+                ValueItems.each_item(value) do |run|
                   op_slot(buf, len)
                   buf[len][:kind] = :scalar
                   buf[len][:plan_index] = my_index
@@ -982,7 +990,7 @@ module Lutaml
                 end
               when :nested, :ordered_deferred
                 child_plans = child_plans_for(plan, row_index)
-                Array(value).each do |item|
+                ValueItems.each_item(value) do |item|
                   child_plan = child_plans[item.class] ||
                     (child_plans[item.class] =
                        PlanCompiler.compile(item.class, register))
@@ -1109,8 +1117,7 @@ module Lutaml
 
             tree_attrs = plan[:tree][:attributes] || []
             row_indices = attr_row_indices_for(plan, tree_attrs)
-            attr_rows = plan[:attr_rows]
-            attr_rows.each do |rule, attr, _sp, delegate|
+            PlanSerializer.attr_row_entries_for(plan).each do |name, (rule, attr, delegate)|
               value = value_of(instance, attr, delegate)
               next if value.nil?
               # The DOM lane's write_attribute contract: render_default:
@@ -1118,7 +1125,6 @@ module Lutaml
               # default (a parse that omitted it), derived rules excepted.
               next unless rule.render?(value, instance)
 
-              name = rule.name.to_s
               row_index = row_indices[name]
               next unless row_index
 
@@ -1135,10 +1141,8 @@ module Lutaml
 
           def emit_attributes_recorded(buf, len, instance, plan, plan_index,
                                        register, recorded)
-            attr_rows = plan[:attr_rows]
-            by_name = {}
-            attr_rows.each { |rule, attr, _sp, delegate| by_name[rule.name.to_s] = [rule, attr, delegate] }
-            names = recorded | attr_rows.map { |rule, _a, _s, _d| rule.name.to_s }
+            by_name = PlanSerializer.attr_rows_by_name_for(plan)
+            names = recorded | PlanSerializer.attr_row_names_for(plan)
             tree_attrs = plan[:tree][:attributes] || []
             row_indices = attr_row_indices_for(plan, tree_attrs)
             names.each do |name|
