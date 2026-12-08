@@ -38,6 +38,61 @@ module Lutaml
           method_name
         end
 
+        # The sparse deserialization seed (#1358): it stores nothing.
+        # An attribute nothing has written has no ivar at all, and the
+        # raw readers below answer the same "no data arrived" marker the
+        # dense seed used to write, so every raw-state consumer keeps
+        # its contract while a wide instance stops paying one ivar slot
+        # per declared attribute (a 233-attribute node held 2 KB of
+        # ivar table for the six values it carried).
+        def sparse_state_defaults_name!(register_id)
+          @state_defaults_names ||= {}
+          method_name = :"__init_sparse_state_defaults_#{register_id}"
+          return method_name if @state_defaults_names.key?(method_name)
+
+          compile_sparse_state_defaults!(method_name, register_id)
+          @state_defaults_names[method_name] = method_name
+          method_name
+        end
+
+        def compile_sparse_state_defaults!(method_name, register_id = nil)
+          define_method(method_name) do
+            # sparse: an unset attribute keeps no ivar; the raw readers
+            # compiled below answer its marker.
+            nil
+          end
+          compile_raw_state_readers!(register_id)
+        end
+
+        # The raw-state readers, compiled against the register-merged
+        # attribute set (late-merged imports included, #933): the
+        # stored ivar when one exists, the attribute's "no data
+        # arrived" marker when nothing has written it — the shared lazy
+        # sentinel for a collection, the uninitialized singleton for a
+        # scalar. The `defined?` form is what keeps the sparse seed's
+        # undefined ivar indistinguishable from the marker the dense
+        # seed wrote, which is what seed_absent_attribute, the
+        # unmatched-rule replay and instantiate's absent pass read.
+        def compile_raw_state_readers!(register_id)
+          raw_lines = attributes(register_id).filter_map do |name, attr|
+            next unless name.to_s.match?(PLAIN_NAME)
+
+            marker = if attr.collection?
+                       "Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION"
+                     else
+                       "Lutaml::Model::UninitializedClass.instance"
+                     end
+            <<~RUBY
+              def __lutaml_raw_#{name}
+                defined?(@#{name}) ? @#{name} : #{marker}
+              end
+            RUBY
+          end.join
+          class_eval(<<~RUBY, __FILE__, __LINE__ + 1) # rubocop:disable Style/DocumentDynamicEvalDefinition
+            #{raw_lines}
+          RUBY
+        end
+
         def compile_state_defaults!(method_name, register_id = nil)
           attrs = attributes(register_id)
 
@@ -72,18 +127,7 @@ module Lutaml
           # imports that bypass define_attribute_methods — carries
           # one (#933). Idempotent with the declaration-time
           # definition.
-          raw_lines = attrs.filter_map do |name, _attr|
-            next unless name.to_s.match?(PLAIN_NAME)
-
-            <<~RUBY
-              def __lutaml_raw_#{name}
-                @#{name}
-              end
-            RUBY
-          end.join
-          class_eval(<<~RUBY, __FILE__, __LINE__ + 1) # rubocop:disable Style/DocumentDynamicEvalDefinition
-            #{raw_lines}
-          RUBY
+          compile_raw_state_readers!(register_id)
         end
 
         # The walk-side seed (#1003): constructor-equivalent state in one
@@ -468,7 +512,11 @@ module Lutaml
                 value_set_for(:#{name})
                 value = __attribute_definition_#{name}.cast_value(value, lutaml_register)
                 current = @#{name}
-                if current.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION) &&
+                # Untouched: the shared sentinel, or — sparse seed — no
+                # ivar at all. A nil the caller stored is a state of its
+                # own and takes the write below.
+                if (current.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION) ||
+                    (current.nil? && !instance_variable_defined?(:@#{name}))) &&
                     (value.nil? || Lutaml::Model::Utils.uninitialized?(value))
                   # Sentinel stays — no allocation for truly empty collections
                 else
@@ -484,7 +532,8 @@ module Lutaml
               def __assign_parsed_#{name}=(value)
                 value_set_for(:#{name})
                 current = @#{name}
-                if current.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION) &&
+                if (current.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION) ||
+                    (current.nil? && !instance_variable_defined?(:@#{name}))) &&
                     (value.nil? || Lutaml::Model::Utils.uninitialized?(value))
                 else
                   @#{name} = value
@@ -737,6 +786,7 @@ module Lutaml
           # not outlive the attribute set it was built from.
           @instantiate_writers = nil
           @instantiate_plans = nil
+          @absent_passthrough_attributes = nil
           invalidate_state_defaults!
           define_attribute_methods(attr)
 

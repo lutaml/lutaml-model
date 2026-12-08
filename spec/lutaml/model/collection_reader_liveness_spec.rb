@@ -164,7 +164,7 @@ RSpec.describe "what a collection reader hands back" do
 
       model.items
 
-      expect(model.instance_variable_get(:@others)).to be(sentinel)
+      expect(model.__lutaml_raw_others).to be(sentinel)
     end
 
     it "keeps the sentinel on a frozen model rather than raising" do

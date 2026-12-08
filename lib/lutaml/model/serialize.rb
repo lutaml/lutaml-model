@@ -35,10 +35,11 @@ module Lutaml
       # The getter materializes a real Array on first access.
       LAZY_EMPTY_COLLECTION = [].freeze
 
-      # Ivar symbols for lazy collections, memoized per attribute name:
-      # the "@name" interpolation allocated twice per collection read
-      # (491k on the ISO-13849 serialize profile).
-      LAZY_IVAR = {}.compare_by_identity
+      # Ivar symbols for attribute names, memoized: the "@name"
+      # interpolation allocated a String per call on the collection,
+      # raw-state and sparse-state paths. Identity-compared because the
+      # keys are interned symbols.
+      ATTRIBUTE_IVAR = {}.compare_by_identity
 
       # Sentinel distinguishing "getter called with no argument" from
       # builder-syntax `g.attr(value)` where value may be nil. Compiled
@@ -192,27 +193,53 @@ module Lutaml
         register_in_reference_store
       end
 
-      # Initialize instance state for fast deserialization path.
+      # Initialize instance state for the deserialization path.
       # Called by allocate_for_deserialization instead of initialize.
       # Uses nil for @using_default to mean "all attributes use default" —
       # no hash allocation needed until value_set_for is called.
+      #
+      # The attribute state itself is sparse (#1358): an attribute
+      # nothing has written keeps no ivar. The compiled raw readers
+      # answer its "no data arrived" marker (the shared lazy collection
+      # sentinel / the uninitialized singleton), so every raw-state
+      # consumer — the absent-attribute seeds, the unmatched-rule
+      # replay, instantiate — reads the same state the dense seed used
+      # to write, while a wide model class stops paying an ivar slot
+      # per declared attribute on every parsed instance.
       def init_deserialization_state(register)
         @using_default = nil
         @lutaml_register = register
+        public_send(self.class.sparse_state_defaults_name!(
+                      self.class.extract_register_id(register),
+                    ))
+      end
 
-        # Seed every attribute through the per-(class, register) compiled
-        # method: plain `@x = sentinel` writes, no per-call "@#{name}"
-        # string interpolation, no instance_variable_set. The previous
-        # generic walk interpolated a name string per attribute per
-        # instance — 581k allocations on the ISO-13849 profile.
-        public_send(self.class.compiled_state_defaults_name!(self.class.extract_register_id(register)))
+      # Reset attribute state to the deserialization markers, densely.
+      # The classes that construct through their own #initialize seeded
+      # constructor state first (#1059); the parse reads the markers to
+      # tell an absent element from a value a writer assigned (#922),
+      # so that seeding has to be written over. The plain allocation
+      # path never needs this: its state starts out sparse.
+      def reset_deserialization_state(register)
+        @using_default = nil
+        @lutaml_register = register
+        public_send(self.class.compiled_state_defaults_name!(
+                      self.class.extract_register_id(register),
+                    ))
       end
 
       # Complete deserialization initialization after allocation.
       # Called by allocate_for_deserialization to set up instance state,
       # define register-specific methods, and register in the reference store.
-      def finalize_deserialization(register)
-        init_deserialization_state(register)
+      #
+      # @param reset [Boolean] write the dense deserialization markers
+      #   (constructor-seeded classes) instead of the sparse seed
+      def finalize_deserialization(register, reset: false)
+        if reset
+          reset_deserialization_state(register)
+        else
+          init_deserialization_state(register)
+        end
         define_singleton_attribute_methods
         register_in_reference_store
       end
@@ -280,9 +307,20 @@ module Lutaml
 
         default = attribute.default_value(register_id, self)
         uninitialized = Lutaml::Model::Utils.uninitialized?(default)
-        if uninitialized && (raw.nil? || attribute.collection?)
-          # Already at the state the pass would leave: nil on the
-          # constructor-seeded path, the collection marker otherwise.
+        # Already at the state the pass would leave: nil on the
+        # constructor-seeded path, the collection marker otherwise, and
+        # — on the sparse deserialization seed (#1358) — no ivar at
+        # all, which the raw reader reports as the uninitialized
+        # marker. Only the pass-through shapes may keep it: a plain
+        # attribute's absent pass ends at nil, which the undefined ivar
+        # already reads as. The dense seed's marker is a value the pass
+        # replaces with nil, and every other shape (an enum's
+        # materializing setter, a type whose absent cast is not nil, a
+        # class-defined setter) still goes through its writer.
+        if uninitialized && (raw.nil? || attribute.collection? ||
+            (raw.equal?(Lutaml::Model::UninitializedClass.instance) &&
+             !instance_variable_defined?(ATTRIBUTE_IVAR[name] ||= :"@#{name}") &&
+             self.class.absent_passthrough_attributes(register_id).key?(name)))
           using_default_for(name)
           return
         end
@@ -357,6 +395,26 @@ module Lutaml
         return true if @using_default.nil?
 
         @using_default[attribute_name]
+      end
+
+      # Whether this instance holds no stored state for the attribute at
+      # all (#1358): on the sparse deserialization seed an attribute
+      # nothing has written keeps no ivar, so it reads as nil (a
+      # scalar) or as the empty collection the reader materializes.
+      # The raw readers answer the attribute's marker for it, which is
+      # what the absent-attribute seeds and the unmatched-rule replay
+      # read; this predicate is the direct question, for the one caller
+      # that must not write a redundant nil over it.
+      #
+      # @param attribute_name [Symbol] the attribute
+      # @return [Boolean]
+      def lutaml_attribute_untouched?(attribute_name)
+        ivar = ATTRIBUTE_IVAR[attribute_name]
+        unless ivar
+          ivar = :"@#{attribute_name}"
+          ATTRIBUTE_IVAR[attribute_name] = ivar
+        end
+        !instance_variable_defined?(ivar)
       end
 
       # Yields each attribute of this instance that carries content, as
@@ -621,12 +679,15 @@ module Lutaml
       #
       # An unused collection points at LAZY_EMPTY_COLLECTION, one frozen Array
       # shared by every instance of every class, so an untouched collection
-      # costs nothing. A reader cannot hand that array out: `model.items << x`
-      # raises FrozenError, and unfreezing it would leak one instance's items
-      # into all the others. So the first read swaps in this instance's own
-      # empty Array and stores it — which is what the sentinel's own comment
-      # has promised all along. A frozen model keeps the sentinel; there is
-      # nothing to store into.
+      # costs nothing. On the sparse deserialization seed an untouched
+      # collection keeps no ivar at all: the read below answers nil for it,
+      # and nil with no ivar defined is the same untouched state. A reader
+      # cannot hand either state out: `model.items << x` raises FrozenError
+      # on the shared sentinel, and a nil collection is a documented state
+      # of its own. So the first read swaps in this instance's own empty
+      # Array and stores it — which is what the sentinel's own comment has
+      # promised all along. A frozen model keeps the untouched state; there
+      # is nothing to store into.
       #
       # nil is left alone on purpose. A nil collection is a state of its own
       # here, distinct from an empty one — `initialize_empty: false` is what
@@ -636,14 +697,15 @@ module Lutaml
       # @param attribute_name [Symbol] the collection attribute
       # @return [Object] the stored collection
       def materialize_lazy_collection(attribute_name)
-        ivar = LAZY_IVAR[attribute_name]
+        ivar = ATTRIBUTE_IVAR[attribute_name]
         unless ivar
           ivar = :"@#{attribute_name}"
-          LAZY_IVAR[attribute_name] = ivar
+          ATTRIBUTE_IVAR[attribute_name] = ivar
         end
         current = instance_variable_get(ivar)
-        return current unless current.equal?(LAZY_EMPTY_COLLECTION)
-        return current if frozen?
+        return current unless current.equal?(LAZY_EMPTY_COLLECTION) ||
+          (current.nil? && !instance_variable_defined?(ivar))
+        return LAZY_EMPTY_COLLECTION if frozen?
 
         instance_variable_set(ivar, [])
       end
