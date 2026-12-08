@@ -371,6 +371,7 @@ module Lutaml
           @merged_attributes_cache = nil
           @instantiate_writers = nil
           @instantiate_attr_pairs = nil
+          @absent_passthrough_attributes = nil
 
           # Clear per-Attribute type caches (stale entries from GC'd TypeContext objects)
           class_attributes.each_value(&:clear_type_cache)
@@ -597,7 +598,11 @@ module Lutaml
             instance.lutaml_constructor_seeded = true
             instance.send(:initialize)
             instance.lutaml_constructor_seeded = nil
-            instance.finalize_deserialization(register_id)
+            # The constructor's own seeding has to go back to the
+            # deserialization markers (#922), so this path resets
+            # densely: the reset writes the marker over every attribute
+            # the constructor body may have left behind.
+            instance.finalize_deserialization(register_id, reset: true)
             return instance
           end
           instance = allocate
@@ -795,6 +800,29 @@ module Lutaml
           method_name
         end
 
+        # The attributes whose absent pass leaves nothing worth writing:
+        # a plain ivar name, no default, no enum values, not a
+        # reference, the DSL's own compiled setter, and a type whose
+        # cast of nil is nil. For those the absent pass ends at `nil`,
+        # which is exactly what the sparse deserialization seed's
+        # undefined ivar already reads as (#1358) — so
+        # seed_absent_attribute can leave the ivar alone. Everything
+        # else — an enum's materializing setter, a custom type whose
+        # absent cast is not nil, a class-defined setter — must still
+        # go through its writer. Memoized per (class, register) beside
+        # the instantiate tables; the membership test is what keeps
+        # the hot path from re-asking the method-introspection
+        # questions per instance.
+        def absent_passthrough_attributes(register_id = nil)
+          (@absent_passthrough_attributes ||= {})[register_id] ||=
+            attributes(register_id).each_with_object({}) do |(name, attr), memo|
+              next if attr.derived?
+
+              memo[name] = true if instantiate_plain_attribute?(attr, name,
+                                                                 register_id)
+            end.freeze
+        end
+
         # Writer method symbols for instantiate, memoized per register
         # alongside the attribute merge (cleared with it).
         def instantiate_writers(register_id = nil)
@@ -895,7 +923,10 @@ module Lutaml
             else
               value = args.first
               current = instance_variable_get(:"@#{name}")
-              current = [] if current.equal?(LAZY_EMPTY_COLLECTION)
+              # Untouched on the sparse seed: no ivar, which reads as the
+              # shared sentinel's empty state.
+              current = [] if current.equal?(LAZY_EMPTY_COLLECTION) ||
+                (current.nil? && !instance_variable_defined?(:"@#{name}"))
               new_value = current.is_a?(Array) ? current + [value] : value
               instance_variable_set(:"@#{name}", new_value)
               record_mutation(name, value)
@@ -908,7 +939,8 @@ module Lutaml
             reg_attr = resolve_register_attr(name)
             value = reg_attr.cast_value(value, lutaml_register)
             current = instance_variable_get(:"@#{name}")
-            if current.equal?(LAZY_EMPTY_COLLECTION) &&
+            if (current.equal?(LAZY_EMPTY_COLLECTION) ||
+                (current.nil? && !instance_variable_defined?(:"@#{name}"))) &&
                 (value.nil? || Lutaml::Model::Utils.uninitialized?(value))
               # Sentinel stays — no allocation for empty collections
             else

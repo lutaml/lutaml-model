@@ -30,12 +30,16 @@ RSpec.describe "Lazy nil deserialization state guard specs" do
       expect(instance.instance_variable_get(:@using_default)).to be_nil
     end
 
-    it "initializes collection attributes with shared frozen sentinel" do
+    it "leaves collection attributes unstored, answering the sentinel" do
       instance = model_class.allocate
       instance.send(:init_deserialization_state, nil)
-      # Collections are initialized with LAZY_EMPTY_COLLECTION (frozen shared [])
-      # instead of per-instance Array.new — avoids allocation overhead
-      expect(instance.instance_variable_get(:@tags))
+      # The sparse deserialization seed stores nothing (#1358): an
+      # unused collection keeps no ivar, and its raw reader answers the
+      # shared frozen LAZY_EMPTY_COLLECTION the dense seed used to
+      # write — no per-instance Array until the collection is used.
+      expect(instance.instance_variable_get(:@tags)).to be_nil
+      expect(instance.lutaml_attribute_untouched?(:tags)).to be(true)
+      expect(instance.__lutaml_raw_tags)
         .to be(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
     end
 

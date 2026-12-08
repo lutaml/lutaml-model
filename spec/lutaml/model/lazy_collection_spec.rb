@@ -68,14 +68,15 @@ RSpec.describe "Lazy collection initialization", type: :model do
 
       expect(instance.name).to eq("test")
 
-      # Unused collections share the frozen sentinel — no per-instance allocation
-      ivar_a = instance.instance_variable_get(:@items_a)
-      ivar_b = instance.instance_variable_get(:@items_b)
-      ivar_c = instance.instance_variable_get(:@items_c)
-
-      expect(ivar_a).to be(sentinel)
-      expect(ivar_b).to be(sentinel)
-      expect(ivar_c).to be(sentinel)
+      # Unused collections keep no per-instance array: the sparse seed
+      # stores nothing and the raw readers answer the shared frozen
+      # sentinel (#1358).
+      expect(instance.lutaml_attribute_untouched?(:items_a)).to be(true)
+      expect(instance.lutaml_attribute_untouched?(:items_b)).to be(true)
+      expect(instance.lutaml_attribute_untouched?(:items_c)).to be(true)
+      expect(instance.__lutaml_raw_items_a).to be(sentinel)
+      expect(instance.__lutaml_raw_items_b).to be(sentinel)
+      expect(instance.__lutaml_raw_items_c).to be(sentinel)
     end
 
     it "hands out a real empty array for uninitialized collections" do
@@ -109,22 +110,22 @@ RSpec.describe "Lazy collection initialization", type: :model do
 
       instance.items_a
 
-      expect(instance.instance_variable_get(:@items_b)).to be(sentinel)
-      expect(instance.instance_variable_get(:@items_c)).to be(sentinel)
+      expect(instance.__lutaml_raw_items_b).to be(sentinel)
+      expect(instance.__lutaml_raw_items_c).to be(sentinel)
     end
 
     it "supports builder-style append on sentinel collections" do
       xml = "<multi><name>test</name></multi>"
       instance = LazyCollectionTests::MultiCollection.from_xml(xml)
 
-      # Builder-style append works even when ivar is sentinel
+      # Builder-style append works even when the ivar is untouched
       instance.items_a "hello"
       expect(instance.items_a).to eq(["hello"])
-      # The sentinel was replaced with a real array
+      # The untouched state was replaced with a real array
       expect(instance.items_a).not_to be(sentinel)
 
       # Other collections still share the sentinel
-      expect(instance.instance_variable_get(:@items_b)).to be(sentinel)
+      expect(instance.__lutaml_raw_items_b).to be(sentinel)
     end
 
     it "populates used collections without materialization overhead" do
@@ -135,8 +136,8 @@ RSpec.describe "Lazy collection initialization", type: :model do
       expect(instance.name).to eq("test")
 
       # Unused collections still share the sentinel
-      expect(instance.instance_variable_get(:@items_b)).to be(sentinel)
-      expect(instance.instance_variable_get(:@items_c)).to be(sentinel)
+      expect(instance.__lutaml_raw_items_b).to be(sentinel)
+      expect(instance.__lutaml_raw_items_c).to be(sentinel)
     end
 
     it "handles nested models with many unused collections" do
@@ -153,10 +154,10 @@ RSpec.describe "Lazy collection initialization", type: :model do
       expect(instance.name).to eq("root")
 
       # Unused collections share the sentinel
-      expect(instance.instance_variable_get(:@col_2)).to be(sentinel)
-      expect(instance.instance_variable_get(:@col_3)).to be(sentinel)
-      expect(instance.instance_variable_get(:@col_4)).to be(sentinel)
-      expect(instance.instance_variable_get(:@col_5)).to be(sentinel)
+      expect(instance.__lutaml_raw_col_2).to be(sentinel)
+      expect(instance.__lutaml_raw_col_3).to be(sentinel)
+      expect(instance.__lutaml_raw_col_4).to be(sentinel)
+      expect(instance.__lutaml_raw_col_5).to be(sentinel)
     end
   end
 

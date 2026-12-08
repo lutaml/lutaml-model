@@ -1161,8 +1161,14 @@ _effective_register)
           next unless record.unmatched_mode == :write_nil && !record.attr.collection?
 
           # The marker guard is the per-rule replay's own (#922): a
-          # value a writer assigned stays.
+          # value a writer assigned stays. Under the sparse seed an
+          # unwritten attribute has no ivar, which reads through the
+          # raw reader as the marker — the nil branch can leave it
+          # alone (undefined reads as nil, what the replay would
+          # write), while the absent pass below has to run for it, so
+          # its guard admits the undefined form.
           guard = "@#{rule.to}.equal?(Lutaml::Model::UninitializedClass.instance)"
+          absent_guard = "!defined?(@#{rule.to}) || #{guard}"
 
           if record.attr.cast_value(nil, register_id).nil?
             "@#{rule.to} = nil if #{guard} unless visit.include?(#{index})"
@@ -1172,7 +1178,7 @@ _effective_register)
             # from_hash apply: the default through the setter, nil when
             # none, marked using-default (lutaml-model#1357).
             "unless visit.include?(#{index})\n  " \
-              "if #{guard}\n    " \
+              "if #{absent_guard}\n    " \
               "seed_absent_attribute(:#{rule.to}, " \
               "self.class.attributes(#{register_id.inspect})[:#{rule.to}], " \
               "#{register_id.inspect}, :#{rule.to}=, :__lutaml_raw_#{rule.to})\n  " \
@@ -2133,8 +2139,13 @@ effective_register = lutaml_register)
           instance.seed_absent_attribute(rule_to, record.attr, register,
                                          record.replay_setter,
                                          record.raw_reader)
-        else
-          # The parsed writer marks the attribute set itself.
+        elsif !instance.lutaml_attribute_untouched?(rule_to)
+          # The parsed writer marks the attribute set itself. On the
+          # sparse deserialization seed (#1358) a plain attribute
+          # nothing wrote keeps no ivar, which already reads as the nil
+          # this write would store — the unmapped-absent seed leaves it
+          # undefined the same way, so the replay does too, and the
+          # default mark below carries the state on either lane.
           instance.public_send(record.replay_writer, nil)
         end
         true

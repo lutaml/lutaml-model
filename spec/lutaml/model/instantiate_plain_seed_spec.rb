@@ -114,15 +114,22 @@ RSpec.describe "instantiate on a class of plain attributes" do
     [own, children.map { |child| deep_state(child) }]
   end
 
-  it "ends every absent scalar at nil on its default and every absent collection at the sentinel" do
+  it "reads every absent scalar as nil and every absent collection as empty" do
     seeded = InstantiatePlainSeedSpec::Plain.instantiate({})
     walked = InstantiatePlainSeedSpec::Walked.instantiate({})
 
     expect(state_of(seeded)).to eq(state_of(walked))
+    # A plain absent scalar reads as nil through its reader; on the
+    # sparse seed (#1358) it also keeps no ivar, so its raw state is
+    # the uninitialized marker rather than the nil the dense seed
+    # wrote — both read the same through every public face.
     expect(state_of(seeded)).to eq(
-      [[:name, true, nil], [:count, true, nil], [:flag, true, nil],
-       [:leaf, true, nil], [:leaves, true, :sentinel], [:tags, true, :sentinel]],
+      [[:name, true, :uninitialized], [:count, true, :uninitialized],
+       [:flag, true, :uninitialized], [:leaf, true, :uninitialized],
+       [:leaves, true, :sentinel], [:tags, true, :sentinel]],
     )
+    expect(seeded.name).to be_nil
+    expect(seeded.leaves).to eq([])
   end
 
   it "applies a present key through its writer by either spelling and marks it set" do
