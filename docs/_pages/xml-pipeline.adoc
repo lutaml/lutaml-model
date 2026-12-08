@@ -1,0 +1,975 @@
+---
+title: The XML pipeline
+nav_order: 13
+---
+
+= The XML pipeline
+:toc:
+:toclevels: 3
+
+== Overview
+
+`from_xml` and `to_xml` each have two implementations, called _lanes_
+below. The interpretive lane visits every mapping rule of a class for
+every element it meets. The plan lane compiles the mapping of a class
+once into a descriptor that the leptris engine walks in a single native
+pass, and hydrates the model from the result. Both lanes produce the
+same model state and the same serialization bytes for every shape the
+suite pins; where they disagreed, the difference was recorded as an
+issue and settled (see <<lane-differences>>).
+
+The interpretive walk is the oracle for the plan lane: a plan-lane
+example runs the walk beside it on the same fixture and compares model
+state and serialization bytes, and a difference becomes a test before it
+becomes a fix in whichever lane is wrong (lutaml-model#1360). The
+parity suites are `spec/lutaml/xml/lane_absent_state_parity_spec.rb`
+(absent state and shared collections), `production_lane_parity_spec.rb`
+(shapes the plan lanes got wrong while a leaked adapter pin kept the
+suite off leptris; it pins the leptris lane itself and asserts the
+interpretive writer's bytes) and `indexed_rule_dispatch_spec.rb` (the
+compiled dispatch against the per-rule path, through a twin class that
+keeps the per-rule path). The performance recipe in <<performance>>
+measures every change against both lanes.
+
+This page is for readers who need to know which lane a model takes and
+why. The user-facing summary of the plan fast path is in
+link:../guides/native-engines[Native engines]; the gate thresholds and
+the optimization cycle are in `docs/PERFORMANCE_METHODOLOGY.md` in the
+repository.
+
+[cols="1,3",options="header"]
+|===
+| Term | Meaning
+
+| Interpretive walk
+| `Lutaml::Xml::ModelTransform#apply_xml_mapping`
+(`lib/lutaml/xml/model_transform.rb`): reading a wrapper element tree
+rule by rule.
+
+| Interpretive writer
+| `Lutaml::Xml::Transformation`
+(`lib/lutaml/xml/transformation.rb`): building a wrapper element tree
+from a model.
+
+| Plan lane
+| `Lutaml::Xml::Leptris::PlanCompiler`, `PlanHydrator` and
+`PlanSerializer` (`lib/lutaml/xml/leptris/`): the compiled descriptor,
+its native walk, and the direct hydration and emission built on it.
+
+| DOM lane, ops lane
+| The two emission lanes inside `PlanSerializer`: the DOM lane builds
+the output tree node by node through the engine's element API; the ops
+lane (`NativeEmission`) builds an operation list the engine renders in C.
+
+| Walk
+| Used below for the interpretive lane. A model that "takes the walk"
+is read by `apply_xml_mapping` and written by the interpretive writer.
+|===
+
+== Reading: from_xml
+
+`from_xml` runs the following steps for a class that includes
+`Lutaml::Model::Serializable`
+(`lib/lutaml/model/serialize/format_conversion.rb`):
+
+. The conversion cache is consulted first. A class that declares
+`cache_conversions` and a configured backend returns a stored result for
+input it has seen (see link:../conversion_caching[Conversion caching]).
+. When `Config.instance.xml_plan_fast_path` is on (the default) and the
+XML adapter resolves to the leptris engine, the plan lane is tried:
++
+* The mapping is compiled (`PlanCompiler.compile`). A `nil` result
+means the class is not plan-shaped (<<opt-outs>>), and reading continues
+on the walk.
+* The document is parsed strictly by the engine; malformed input raises
+`InvalidFormatError` on this lane.
+* The root element's name must equal the compiled tree's root name, and
+the document must not carry `xsi:nil="true"` below the root's own
+children (a nested model hydrated from walk values alone has no source
+node to read the mark from).
+* `PlanHydrator` builds the instance graph from one descriptor walk
+(<<hydration>>).
+. Otherwise the document goes through the configured adapter:
+`adapter.parse` builds a wrapper tree of `Lutaml::Xml::XmlElement`
+values, `validate_document` checks the root mapping and extracts the
+encoding and doctype, and `Lutaml::Xml::ModelTransform#data_to_model`
+runs the interpretive walk (<<walk>>) recursively through
+`value_for_rule` for nested models.
+
+The plan lane is also declined per call: an explicit `adapter:`, `only:`,
+`except:`, `mappings:` or `register:` option on `from_xml`, or a class
+that declares a `model` macro other than itself (the declared class is
+instantiated by the walk, which writes through its accessors), reads
+through the walk. `import_declaration_plan:` does not change the lane.
+
+Both lanes end a parse the same way: parent and root links are set,
+collection consolidation runs, and the instance is marked pristine (a
+parse's own writer calls are not a mutation of the parsed state).
+
+[[walk]]
+=== The interpretive walk
+
+`apply_xml_mapping` visits the mapping's rules for one element, computes
+each visited rule's value from the element's children or attributes,
+runs the value map, the entity decode, the rule's `from:` transform and
+the type cast, and assigns through the rule's writer.
+
+==== The name-indexed rule dispatch
+
+A class generated from a schema declares hundreds of rules and an
+element carries a few children. Visiting every rule to find those few
+paid a record lookup and a name test per rule per element
+(lutaml-model#1333). With a dispatch compiled for the class, the element
+visits only the rule positions its own names select:
+
+* `always_visited`: the rules every element visits whatever it carries.
+These are the rules whose unmatched outcome is not known statically:
+content and raw mappings, name-less rules, the `map_any_element`
+catch-all, `render_default` rules, rules with several spellings, rules
+with a custom `from:` method, delegate rules, `when_attribute` rules,
+rules with transformers or defaults, and rules whose `omitted:` value map
+is neither `:nil` nor `:omitted`.
+* `name_index`: the replayable element rules, keyed by the child names
+that make an element visit one.
+* `attribute_index`: the replayable attribute rules, keyed by the
+element's attribute names (each spelling's local name included).
+
+The positions are collected in a pooled Array, one per nesting level and
+none allocated per element. A rule is visited once however many of its
+spellings match.
+
+==== The two compiled seeds
+
+After the loop, the unvisited rules end in compiled methods instead of
+replaying one by one:
+
+Unvisited nil seed:: the replayable scalar rules this element did not
+visit end at `nil`, under the marker guard (<<writer-assigned>>). The
+seed replaces the replays only when the bulk form is exact, that is when
+no rule in the loop can write an attribute another rule owns:
+no custom `from:` method, delegate or `when_attribute` dispatch; one rule
+per attribute; and the setter in effect for every rule is the one the
+DSL compiled (a class's own setter may read or write any attribute).
+Otherwise the element visits rule by rule and each unvisited rule
+replays itself with the same guards.
+
+Unmapped absent seed:: the attributes no rule of the mapping covers end
+at the plan lane's absent state: a plain scalar at `nil`; anything else
+through `seed_absent_attribute`, which assigns the attribute's default
+through its writer (`nil` when it has none) and marks it as using its
+default. An unmapped defaulted attribute used to keep the
+uninitialized marker on this lane (lutaml-model#1354).
+
+[[writer-assigned]]
+==== The writer-assigned-attribute contract
+
+A setter of the class's own may assign another attribute while the loop
+runs (lutaml-model#922: a `code=` writer that derives `text`). Every
+replay, seed and absent pass reads the attribute's raw state first and
+leaves alone anything other than the initialized marker (the
+uninitialized sentinel for a scalar, the shared lazy sentinel for a
+collection). An unmatched rule therefore never overwrites a value a
+writer assigned mid-parse. `spec/lutaml/model/writer_assigned_attribute_spec.rb`
+pins the contract for element and attribute rules alike.
+
+[[constructor]]
+=== The constructor's plan and seed
+
+The plan lane builds its instances through `instantiate`
+(`lib/lutaml/model/serialize/initialization.rb`), the bulk constructor:
+allocate, send each present key through its compiled writer, and end
+the absent attributes. Per class and register, `instantiate_plan` holds
+the key-to-attribute index and, when every attribute is _plain_, a
+compiled seed that ends all the absent attributes in one call: a scalar
+at `nil`, a collection left at the shared sentinel. Nothing in such a
+pass reads another attribute, so the absent ones can be ended after it.
+
+A _plain attribute_ is all of the following:
+
+* an attribute name made of letters, digits and underscores;
+* no default (`default_kind == :none`) and no `values:` enumeration, both
+of which are method calls;
+* not a reference type, whose setter casts a key;
+* the setter in effect is the DSL-compiled one (declared together with
+the parsed writer, on the class or on a module it includes);
+* the type's own cast of `nil` is `nil` (for a collection, `nil` or the
+uninitialized marker), because that cast is what the absent pass wrote
+through the setter. A custom type may answer otherwise: an absent
+`OnOff` flag is `false`.
+
+A class with any attribute outside this shape keeps the per-pair walk:
+each present key goes through its writer and each absent key through
+`seed_absent_attribute`, which applies the type's cast of the default
+and keeps a value a writer assigned meanwhile (#922).
+
+The walk does not use `instantiate`. It allocates through
+`allocate_for_deserialization`: an allocated instance with the
+deserialization markers (scalars at the uninitialized sentinel,
+collections at the lazy sentinel, every attribute marked as using its
+default), which is what lets the walk tell an absent element from a
+value a writer assigned. A class whose `initialize` is its own runs that
+constructor against the compiled walk seed with the generic attribute
+walk stood down, and the attribute state is then reset to the
+deserialization markers.
+
+== Writing: to_xml
+
+`to_xml` tries the plan lane first when `xml_plan_fast_path` is on and
+the adapter resolves to leptris. The plan lane is declined per call for
+options the plan emission has no spelling for: `only:`, `except:`,
+`mappings:`, `adapter:`, `encoding:`, `indent:`, `xml_declaration:`,
+`declaration:`, `doctype:` and the prefix options (`prefix:`,
+`use_prefix:`).
+
+The plan lane then requires a compiled plan whose every row kind is
+serialize-shaped: `scalar`, `collection_native`, `collection_cb`,
+`nested`, `ordered_deferred`, `raw`, `content` and `content_deferred`
+(`PlanSerializer::SERIALIZABLE_KINDS`). A model that reads through the
+plan lane with a custom `from:` method, a polymorphic row or an
+uncompilable child (`child_deferred`) therefore writes through the
+interpretive writer.
+
+A serialize-shaped plan takes one of two emission lanes:
+
+Ops lane (`NativeEmission`):: the provably static subset. The instance
+graph becomes an operation list that the engine renders in C, and the
+compact result is reparsed and written by the engine's indented writer.
+Byte parity with the DOM lane holds because both end at the same writer
+over structurally identical documents.
+
+DOM lane (`PlanSerializer#build`, `build_ordered`):: everything else.
+The output tree is built node by node through the engine's element API.
+An ordered or mixed-content model serializes from its `element_order`
+record, and so does an instance whose record was appended to after the
+parse (a tracked record) on an unordered plan (#977); a parse-built
+record on an unordered plan does not reroute the writer.
+
+`NativeEmission.compatible?` refuses the ops lane, per plan and per
+instance, for:
+
+* a cyclic emission graph (a self- or mutually recursive model);
+* the wildcard attribute family (`map_all_attributes`) anywhere in the
+plan graph, whose names are dynamic;
+* a collection attribute that several rows feed, which the DOM lane's
+row loop emits once;
+* source declarations the flat layout cannot spell (an extra vocabulary
+the parsed root declared, a second prefix for a declared namespace);
+* a tracked `element_order` on an unordered plan, and an ordered plan
+whose instance carries none;
+* a namespace form the engine's plan serializer cannot spell: a tree
+with an exact namespace on an engine below 1.9.407.0; an exact form
+under a root that did not preserve a prefixed source; a `:blank` row
+outside a prefixed source; a prefixed source carrying an `:unqualified`
+element row; an unordered instance over a tree with more than one exact
+namespace;
+* a row kind the ops layout cannot address (`raw`, `wildcard`,
+`custom_method`, `polymorphic` and multi-spelling rows), a nested or
+ordered row whose child class does not compile, and a `child_deferred`
+row that carries a value (lutaml-model#1130);
+* CDATA (a content row marked `cdata`, or a `cdata:` element rule);
+* an ordered instance that was mutated after the parse, whose order
+record carries comments or processing instructions, or whose record
+leaves a value unemitted;
+* a type hooking the XML format through its own `to_xml`, a `nil` or
+empty value that renders a policy leaf (`xsi:nil`, a blank element), and
+content runs interleaved with element children on an unordered plan;
+* a nested value of another class than the row's declared type, a nested
+value whose own class does not compile, or a nested island whose
+`xmlns=""` opt-out the ops spelling has no form for.
+
+Every refusal routes the document to the DOM lane, which is byte-exact
+for these shapes.
+
+== The plan lane
+
+=== Compilation
+
+`PlanCompiler.compile(model_class, register)` builds the plan on the
+first parse of a class and caches it per class and register. The plan
+holds the descriptor (the tree the engine walks), the compiled rows
+(`[rule, attribute, kind, spelling, delegate, type]`), the attribute
+rows, and the flags the hydrator reads. The row kinds and the constants
+that classify them are specified in
+link:../references/plan-schema-spec#xml-row-kinds[the plan schema].
+
+Compilation depends on the register: a child model's declared
+`lutaml_default_register` takes precedence over the ambient register, so
+symbol types resolve in the child's own register (#876).
+
+[[hydration]]
+=== Hydration: native rows and deferred islands
+
+`PlanHydrator` receives the descriptor walk's result and builds each
+instance from the values keyed by the producing row's name. Rows for
+elements the document does not carry are simply absent.
+
+Native rows build the constructor keyword arguments directly:
+
+* `scalar`, `collection_native`: the captured text, cast once by the
+constructor (the model constructor is the single cast authority);
+* `collection_cb`, `spelling`: callback rows, whose values echo the row
+name and type tag;
+* `nested`: the child's plan is embedded in the tree and the child
+hydrates from the walk values, recursively;
+* `content`: the element's text runs;
+* `ordered_deferred`: an ordered child, or the cycle point of a recursive
+graph, hydrated by one walk against its own source node with its
+`element_order` rebuilt from that node.
+
+Deferred rows capture their subtree verbatim and run the interpretive
+machinery on that island only:
+
+* `child_deferred`: a child that did not compile. Each source node is
+bridged into a wrapper element and cast through the attribute, which is
+the full interpretive path on that node;
+* `custom_method` and `polymorphic`: the rule's custom `from:` method,
+or the polymorphic or union cast, runs on the bridged element;
+* `raw`: the captured fragment strings;
+* `content_deferred`: a singular content attribute's text;
+* `wildcard_any`: the `map_any_element` catch-all's bridged children.
+
+Wrappers for deferred islands share one context per top-level
+deserialization, released when it returns, so a bridged document's tree
+is not pinned for the life of the process (lutaml-model#1335).
+
+[[opt-outs]]
+=== What opts a model out of the plan lane
+
+`PlanCompiler.compile` returns `nil` for a class it cannot compile, and
+the class reads and writes through the walk. Each `opt_out!` clause in
+`lib/lutaml/xml/leptris/plan_compiler.rb` names one reason; the table
+below gives each in one sentence. "None" in the last column means the
+shape is the walk's by design.
+
+[cols="2,4,2",options="header"]
+|===
+| Clause | What keeps the class on the walk | What a model author can do
+
+| `class_changed`
+| The class gained or lost an attribute or rule after its plan was
+compiled, as a late re-run of the `xml` DSL does.
+| Define the DSL before the first parse.
+
+| `ordered_opt_in`
+| The mapping declares `ordered` or `mixed_content` and
+`Config.instance.xml_plan_ordered_path` is false.
+| Leave the flag at its default (`true`); it is read when the plan
+compiles, so set it before the first parse of the class.
+
+| `ordered_opt_in_cascade`
+| A nested model was refused only by the ordered gate, and the parent
+follows it, because the deferred-island hydration would drop the nested
+model's mixed children.
+| Same as `ordered_opt_in`.
+
+| `processing_instruction`
+| The mapping declares `map_processing_instruction`, which has no plan
+row.
+| None.
+
+| `all_attributes`
+| `map_all_attributes` names a target attribute the class does not
+declare.
+| Declare the target attribute, or fix the `to:` name.
+
+| `element_with_raw`
+| `map_all` is declared together with a root `element`: the engine
+materializes raw captures only for element-less models (#1167).
+| None. A per-element `raw: :element` row stays on the plan lane.
+
+| `attr_nil`
+| A rule's `to:` names no attribute of the class (for a `delegate:`
+rule, no attribute of the delegate's type); the same for the target of
+`map_any_element`.
+| Fix the `to:` name, or declare the attribute.
+
+| `derived`
+| A mapped attribute is derived (`method:`).
+| None, when the mapping is needed for output.
+
+| `hash_typed`
+| A mapped attribute is typed `Lutaml::Model::Type::Hash` or a subclass;
+its value is spelled as child elements.
+| None.
+
+| `non_plain_partition`
+| A `when_attribute` partition whose rule is a delegate or has a custom
+`from:`, or whose attribute is polymorphic, a union or a model.
+| Only a plain-capture partition rides native predicates.
+
+| `fragment_with_ns`
+| A rule with a custom `from:`, a polymorphic mapping, or a polymorphic
+or union attribute, on a model that declares a namespace: a deferred
+fragment loses the ancestor namespace context.
+| None.
+
+| `multi_content`
+| The compiled rows already hold a content row when another content
+mapping is met.
+| Keep one content mapping per mapping.
+
+| `content_raw`
+| A rule captures `raw: :content`, the element's inner XML.
+| None. `raw: :element` captures the whole fragment on the plan lane.
+
+| `non_serializable_poly`
+| A polymorphic row whose type is neither a model nor a union.
+| Type the attribute with a model or a union.
+
+| `nested_collection`
+| A singular attribute is typed as a `Lutaml::Model::Collection`
+subclass; the collection's own root rides under the mapped element.
+| None.
+
+| `non_scalar`
+| An element or attribute row targets a type that is neither a value
+type nor a model.
+| Type the attribute with a value type or a model.
+
+| `elem_type_ns_symbol`, `attr_type_ns_symbol`
+| The attribute type's namespace is a Symbol form other than
+`:inherit` (for example `:blank`), which a row cannot carry.
+| None.
+
+| `elem_type_ns_aliases`, `attr_type_ns_aliases`
+| The attribute type's namespace declares more than one URI; a row holds
+a single exact URI.
+| None.
+
+| `contested_names`
+| Two or more element rows share a wire name, `when_attribute` does not
+partition them, and a claimant cannot dispatch per source node (#758).
+| Give the rules distinct names, or partition them with
+`when_attribute`.
+
+| `shared_collection_unsafe`
+| Several element rules feed one collection attribute and one of them
+is a row that cannot be merged in document order (#1356).
+| Feed the attribute from scalar, collection or nested rows.
+
+| `attr_ns_claim_conflict`
+| An attribute's local name is claimed by both an exact-URI row and a
+plain row (#758).
+| Keep one spelling per local name.
+
+| (no clause)
+| The engine is below `Lutaml::Xml::Leptris::MIN_LEPTRIS_VERSION`, the
+class is not a `Serialize` class, the mapping declares no root element,
+or the descriptor build raised.
+| Update the `leptris` gem; declare the root element with `element`.
+|===
+
+A recursive model is not opted out by `:cycle`. The clause is tallied
+when compilation re-enters a class it is already compiling, but the
+outermost build completes and returns a plan whose cycle-point rows are
+`ordered_deferred`; only the inner `nil` is not cached.
+
+=== Which lane ran, and how to see it
+
+The names in this section are internal surfaces. They are stable enough
+to diagnose a parse with, and carry no compatibility guarantee across
+patch releases.
+
+`PlanCompiler.compile` answers the compile verdict, and a `TracePoint` on
+`apply_xml_mapping` shows whether the walk ran for a parse:
+
+.Which lane a model takes
+[example]
+====
+[source,ruby]
+----
+require "lutaml/model"
+
+class Catalog < Lutaml::Model::Serializable
+  attribute :id, :string
+  attribute :items, :string, collection: true
+
+  xml do
+    element "catalog"
+    map_attribute "id", to: :id
+    map_element "item", to: :items
+  end
+end
+
+class Note < Lutaml::Model::Serializable
+  attribute :body, :string
+
+  xml do
+    element "note"
+    map_element "body", to: :body, raw: :content
+  end
+end
+
+xml = '<catalog id="c1"><item>a</item><item>b</item></catalog>'
+
+# The compile verdict: nil means the class takes the walk.
+Lutaml::Xml::Leptris::PlanCompiler.compile(Catalog, :default) # => a plan
+Lutaml::Xml::Leptris::PlanCompiler.compile(Note, :default)    # => nil
+
+# The walk counter: apply_xml_mapping is the interpretive walk.
+walks = 0
+trace = TracePoint.new(:call) do |tp|
+  walks += 1 if tp.defined_class == Lutaml::Xml::ModelTransform &&
+    tp.method_id == :apply_xml_mapping
+end
+
+trace.enable { Catalog.from_xml(xml) }
+puts walks # => 0 (the plan lane)
+
+walks = 0
+trace.enable do
+  Lutaml::Model::Config.with_adapter(xml: :nokogiri) { Catalog.from_xml(xml) }
+end
+puts walks # => 1 (the walk, forced by the adapter scope)
+
+trace.enable { Note.from_xml("<note><b>bold</b></note>") }
+puts walks # => 2 (a class that does not compile)
+
+trace.disable
+----
+====
+
+The opt-out histogram answers _why_ a class does not compile. Set
+`PLAN_COMPILE_STATS=1` in the environment and read
+`PlanCompiler.plan_stats` after the parses; the counter is a tally per
+clause over the whole process, and it costs nothing when the variable is
+unset. Every script under `bench/` prints the histogram at exit when the
+variable is set, and the downstream performance workflow sets it on the
+current-branch leg, so the clause that keeps a corpus on the walk is in
+the job log.
+
+.The opt-out histogram
+[example]
+====
+[source,sh]
+----
+PLAN_COMPILE_STATS=1 bundle exec ruby -Ilib -r lutaml/model -e '
+  class Note < Lutaml::Model::Serializable
+    attribute :body, :string
+    xml do
+      element "note"
+      map_element "body", to: :body, raw: :content
+    end
+  end
+  Note.from_xml("<note>x</note>")
+  require "pp"
+  pp Lutaml::Xml::Leptris::PlanCompiler.plan_stats
+'
+# => {content_raw: 1}
+----
+====
+
+Two configuration switches move a parse between the lanes:
+
+[source,ruby]
+----
+# The walk, for every XML parse in the block (the adapter scope is
+# thread-safe).
+Lutaml::Model::Config.with_adapter(xml: :nokogiri) do
+  catalog = Catalog.from_xml(xml)
+end
+
+# The walk, for the whole process.
+Lutaml::Model::Config.instance.xml_plan_fast_path = false
+----
+
+[[declaration-plan]]
+=== The declaration plan mode
+
+`import_declaration_plan:` decides how a parsed root records the
+namespace declarations of its document. The serializer re-declares what
+the plan holds, so the mode is the round-trip fidelity of `xmlns`
+declarations. The default is `:eager`:
+
+`eager`:: the plan is built from the parsed tree during the parse. Both
+lanes build it; the plan data is small.
+
+`lazy`:: the interpretive lane stores the root element and builds the
+plan on the first `to_xml`. The stored element keeps the whole adapter
+tree alive until then, so a model that is never serialized retains its
+document: a 10.5 MB XMI held 578 MB of wrappers this way. The plan lane
+has no lazy variant and honors `:lazy` as `:eager`, because it would pin
+the engine's own document tree the same way.
+
+`skip`:: nothing is recorded, on either lane. Fastest; namespace
+declarations of the input are not round-tripped.
+
+[source,ruby]
+----
+xml = '<catalog xmlns="http://example.org/catalog" id="c1"/>'
+
+Catalog.from_xml(xml).import_declaration_plan.class
+# => Lutaml::Xml::DeclarationPlan
+
+Catalog.from_xml(xml, import_declaration_plan: :skip)
+       .import_declaration_plan
+# => nil
+----
+
+[[contracts]]
+== The pinned contracts
+
+=== Absent values
+
+An attribute the document does not carry ends in one of three states, and
+the state is the same on both lanes:
+
+* A plain scalar without a default reads `nil`.
+* A scalar with a default reads its default and is marked as using its
+default (`using_default?` is true), which is what lets `render_default:
+false` omit it.
+* A collection without a default reads as empty: it keeps the shared
+lazy sentinel until it is read.
+
+A custom type's cast sees the absent value: an attribute typed with a
+type whose `cast(nil)` answers something else reads that answer. The
+pinned example is the `ST_OnOff` boolean, where an absent flag is
+`false`. `spec/lutaml/model/absent_value_contracts_spec.rb` pins it,
+together with the contract that no typed instance is manufactured from
+nothing and that the parsed `element_order` array is frozen.
+
+=== Order records
+
+The plan lane records `element_order` on an instance whose mapping
+declares `ordered`, `mixed_content` or a sequence, or carries a content
+row: the ordered walk replays the record, sequence validation reads the
+element names from it, and a content run's text sits in it. The
+interpretive walk records `element_order` on every instance it builds
+while tracking is on, and `attribute_order` from each instance's own
+element. A parse-built record is frozen. The interpretive writer applies
+the element order record only when the mapping is ordered and the record
+is not empty. See <<element-order-tracking>> for the switch that skips
+the records.
+
+[[lane-differences]]
+=== Lane differences on record
+
+Three differences between the lanes were found while the compiled seeds
+of lutaml-model#1333 were written, and each is now settled with the same
+answer on both lanes:
+
+An attribute no rule covers (lutaml-model#1354):: reads `nil` (or its
+default), never the uninitialized marker. The walk ends those
+attributes through the unmapped absent seed.
+
+Two rules on one collection attribute (lutaml-model#1356):: merge in
+document order. The plan lane merges the captures by their order index,
+and a shared target with a row the merge cannot order opts the class out
+(`shared_collection_unsafe`).
+
+A custom type's cast of an absent value (lutaml-model#1357):: is applied
+on both lanes. The plan lane's absent pass writes through the setter,
+which casts; the walk takes the same absent pass for a rule whose type's
+cast of `nil` is not `nil` instead of writing an uncast `nil`.
+`spec/lutaml/xml/lane_absent_state_parity_spec.rb` pins all three on
+both lanes.
+
+[example]
+====
+[source,ruby]
+----
+class OnOff < Lutaml::Model::Type::Boolean
+  def self.cast(value, _options = {})
+    return false if value.nil?
+
+    super
+  end
+end
+
+class Flagged < Lutaml::Model::Serializable
+  attribute :flag, OnOff
+
+  xml do
+    element "doc"
+    map_attribute "flag", to: :flag
+  end
+end
+
+[:leptris, :nokogiri].each do |lane|
+  result = Lutaml::Model::Config.with_adapter(xml: lane) do
+    Flagged.from_xml("<doc/>").flag
+  end
+  puts "#{lane}: #{result.inspect}"
+end
+# => leptris: false
+# => nokogiri: false
+----
+====
+
+Two differences are on record and not pinned:
+
+* `import_declaration_plan:` with a value other than the three modes
+raises `InvalidFormatError` on the interpretive lane, and is treated as
+`:eager` on the plan lane.
+* A mapping with no ordered, sequence or content shape records an
+empty, frozen `element_order` on the interpretive lane and none on the
+plan lane, and only the interpretive lane records `attribute_order`.
+Serialization is unaffected: both lanes emit mapping order.
+
+[[performance]]
+== Performance
+
+=== Two rules
+
+A faster path that allocates more is rejected. The downstream gate
+(`bench/bench_compare.rb`) fails on an allocation ratio above its
+threshold, 1.05 by default (`bench/gate_config.rb`), whatever the time
+ratio is: it refused the first form of the lutaml-model#1333 rule
+dispatch at 1.06 times the allocations although that form was faster
+(PR #1351). The same rule kept the ordered and mixed-content shapes off
+the plan lane behind `xml_plan_ordered_path` while their hydration
+allocated above the downstream budgets. Never build a list per element
+or per instance on a hot path: pool one buffer per nesting level, or
+iterate the source directly.
+
+Measure CPU time, not wall time, on a loaded machine.
+`Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)` around a
+parse is immune to other processes; a wall-clock reading on a shared
+machine swings by more than the change being measured. Allocation counts
+are the stable signal: they are deterministic for the same code and
+input, and a 2% change is real where a time change under 5% is noise.
+
+=== What keeps a model plan-shaped
+
+The user-facing guidance follows from <<opt-outs>>:
+
+* Keep the mapping to `map_element`, `map_attribute` and `map_content`
+rows over value types and nested models.
+* Keep custom `from:` methods, polymorphic and union attributes to the
+rows that need them. They do not opt a namespace-less class out, but
+each such row is a deferred island that runs the interpretive machinery
+on its subtree, and on a class that declares a namespace they do opt the
+class out (`fragment_with_ns`).
+* Keep one rule per collection attribute, and give rules distinct wire
+names.
+* Do not map a `Type::Hash` attribute, a derived attribute, or a
+singular attribute typed as a `Collection` subclass when the plan lane
+matters; each opts the whole class out.
+* Leave `Config.instance.xml_plan_fast_path` and
+`xml_plan_ordered_path` at their defaults, and set any switch before the
+first parse of the class: a compiled plan is cached.
+
+[[element-order-tracking]]
+=== Read-only consumers: element_order_tracking
+
+Deserialization records `element_order` on ordered, sequence and
+content-bearing mappings, and the interpretive lane records it on every
+instance, with `attribute_order` (<<lane-differences>>). A
+consumer that never serializes the model back can skip the records
+(lutaml-model#909):
+
+[source,ruby]
+----
+Lutaml::Model::Config.configure do |config|
+  config.element_order_tracking = false
+end
+----
+
+`element_order` stays `nil` on both lanes; values, nesting and content
+deserialize unchanged; `to_xml` falls back to the mapping's declared
+order for an instance without a record.
+
+=== Conversion caching
+
+A class that declares `cache_conversions` stores the result of a
+conversion keyed by its input, so a repeated `from_xml` of the same
+bytes returns the stored model without parsing. The cache needs a
+backend (`lutaml-store` in the bundle, or any object answering `get`
+and `set` assigned to `Config.instance.conversion_cache=`); without one
+it is a no-op. See link:../conversion_caching[Conversion caching].
+
+=== The measurement recipe
+
+The recipe below reproduces a measurement on a document of the shape
+being investigated without a downstream checkout. The downstream gates
+(<<gates>>) then confirm the change against the real corpora.
+
+==== A synthetic document in the reported shape
+
+Write the document from the shape of the one being reported: the
+element count per name, the nesting depth, the attribute density and the
+namespace declarations. The generator is a few lines, so the numbers in
+an issue are reproducible from the issue:
+
+.A synthetic document generator
+[example]
+====
+[source,ruby]
+----
+# gen.rb: ruby gen.rb ITEM_COUNT > /tmp/catalog.xml
+count = Integer(ARGV.fetch(0, 2_000))
+puts "<catalog>"
+count.times do |i|
+  puts "  <item id=\"i#{i}\"><name>name #{i}</name></item>"
+end
+puts "</catalog>"
+----
+====
+
+==== Allocations and CPU time around one parse
+
+`GC.stat(:total_allocated_objects)` is a monotonic counter, so
+allocations that reuse freed slots are still counted. Warm the parse
+once: the first parse of a class compiles its plan, its rule dispatch
+and its constructor seed.
+
+[source,ruby]
+----
+# measure.rb: ruby -Ilib measure.rb /tmp/catalog.xml
+require "lutaml/model"
+
+class Item < Lutaml::Model::Serializable
+  attribute :id, :string
+  attribute :name, :string
+
+  xml do
+    element "item"
+    map_attribute "id", to: :id
+    map_element "name", to: :name
+  end
+end
+
+class Catalog < Lutaml::Model::Serializable
+  attribute :items, Item, collection: true
+
+  xml do
+    element "catalog"
+    map_element "item", to: :items
+  end
+end
+
+xml = File.read(ARGV.fetch(0) { abort "usage: ruby measure.rb DOCUMENT.xml" })
+
+Catalog.from_xml(xml) # warm
+
+GC.start
+GC.disable
+alloc_before = GC.stat(:total_allocated_objects)
+cpu_before = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+Catalog.from_xml(xml)
+cpu = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - cpu_before
+allocations = GC.stat(:total_allocated_objects) - alloc_before
+GC.enable
+puts format("cpu %.3fs  allocations %d", cpu, allocations)
+----
+
+Run it three times. The allocation count repeats exactly; the CPU time
+is the reading to compare against the same run on the base branch.
+
+==== Finding the allocating line
+
+`ObjectSpace.trace_object_allocations` records the source line of every
+object allocated inside the block. The report ranks the lines; read the
+ranking, not the exact counts, which include the tracing's own objects.
+Run it once per library tree (`-I` each tree's `lib`) and compare the
+two rankings.
+
+[source,ruby]
+----
+# lines.rb: ruby -Ilib lines.rb /tmp/catalog.xml
+require "objspace"
+require "lutaml/model"
+
+# ... the Item and Catalog classes of measure.rb ...
+
+xml = File.read(ARGV.fetch(0) { abort "usage: ruby lines.rb DOCUMENT.xml" })
+Catalog.from_xml(xml) # warm
+
+GC.start
+GC.disable
+ObjectSpace.trace_object_allocations { Catalog.from_xml(xml) }
+GC.enable
+
+counts = Hash.new(0)
+ObjectSpace.each_object do |obj|
+  file = ObjectSpace.allocation_sourcefile(obj) or next
+  counts[[file, ObjectSpace.allocation_sourceline(obj)]] += 1
+end
+counts.sort_by { |_, n| -n }.first(20).each do |(file, line), n|
+  puts format("%7d  %s:%d", n, file.sub(%r{^.*/lib/}, "lib/"), line)
+end
+----
+
+Objects allocated inside a method compiled from a string
+(`class_eval`, which the seeds use) are attributed to the heredoc's
+lines, and string literals in such source are not frozen unless the
+source begins with `# frozen_string_literal: true`.
+
+==== Profiles
+
+StackProf is not in this Gemfile. Profile from the bundle of the
+downstream gem under test: add `gem "stackprof"` to that project's
+Gemfile locally (never commit it), run the benchmark from that bundle,
+and call `BenchCommon.stackprof_top` with the parse in a block; it
+writes the dump to `/tmp/lutaml_bench_<name>.dump` and prints the top
+25 allocating methods. The repository's own profile task,
+`bundle exec rake performance:profile`, runs ruby-prof flat profiles of
+the YAML pipeline only.
+
+[[gates]]
+==== The gates
+
+Two workflows gate a change, and they are different gates:
+
+`rake performance:compare` (the `performance` workflow):: an in-repository
+`benchmark-ips` comparison of the current branch against the `main`
+branch, per format, adapter and direction, 20 seconds per cell, failing
+on an iterations-per-second drop above 5%. It uses synthetic documents
+and needs no downstream checkout. `rake performance:probe` prints the
+steady-state iterations per second and allocations per operation for the
+YAML and JSON pipeline, and `rake performance:probe_xml` for the XML
+pipeline.
+
+The downstream benchmark gate (the `downstream-performance` workflow)::
+the corpora of the downstream gems, with `bench/bench_compare.rb` as
+the arbiter. For each downstream, the workflow runs the benchmark script
+against `main` and against the branch on the same runner, three
+attempts each, keeps the least-interfered measurement per fixture, and
+fails on an allocation ratio above the fixture's threshold (1.05 unless
+`bench/gate_config.rb` says otherwise), a minimum-time ratio above 1.15,
+or an absolute time above the fixture's limit. Ratios cancel the
+runner's load; the absolute limit is the safety net.
+
+To run a downstream benchmark locally, check out the downstream gem and
+run the script from that gem's bundle, with the checkout named by the
+environment variable:
+
+[source,sh]
+----
+# The benchmark script must run from the downstream gem's bundle.
+cd /path/to/niso-jats
+NISO_DIR=/path/to/niso-jats ITERATIONS=10 \
+  BENCH_JSON=/tmp/bench_current_niso.json \
+  bundle exec ruby /path/to/lutaml-model/bench/bench_niso.rb
+
+# Compare two result files (base first).
+ruby /path/to/lutaml-model/bench/bench_compare.rb \
+  /tmp/bench_base_niso.json /tmp/bench_current_niso.json
+----
+
+The scripts and their variables are `bench_xmi.rb` (`XMI_DIR`),
+`bench_sts.rb` (`STS_DIR`), `bench_mml.rb` (`MML_DIR`),
+`bench_niso.rb` (`NISO_DIR`) and `bench_unitsml.rb` (`UNITSML_DIR`).
+Each reads its fixtures from the downstream checkout's `spec/fixtures`,
+skips a fixture whose file is absent, and prints per fixture the
+average, minimum and maximum time, the allocation count and the
+iterations per second. `bench/bench_alloc_audit.rb` needs no checkout:
+it reports the allocations of `to_xml`, `to_json`, `to_hash`, `from_xml`
+and `from_json` for a 500-row document built in the script.
+
+Run the gate on the same lane as the corpora run. The benchmark scripts
+load the downstream gem, whose bundle decides the XML adapter; the
+`PLAN_COMPILE_STATS=1` histogram in the log says which clauses kept a
+corpus on the walk.
+
+== See also
+
+* link:../guides/native-engines[Native engines]: the engines, the plan
+fast path as a user sees it, and YJIT.
+* link:configuration[Configuration]: adapter selection and the scoped
+`with_adapter` context.
+* link:../conversion_caching[Conversion caching]: `cache_conversions`.
+* link:../references/plan-schema-spec[Plan schema specification]: the
+compiled row kinds and the constants that classify them.
+* link:../references/architecture[Architecture]: the three-layer
+overview.
