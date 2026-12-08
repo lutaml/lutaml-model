@@ -387,10 +387,11 @@ module Lutaml
           end
 
           # Row kinds the emission graph can address: scalar and
-          # collection rows (text ops), nested/ordered_deferred rows
-          # (element ops with a compilable child), and content rows
-          # (the mixed-content text channel). raw, child_deferred,
-          # wildcard, and callback rows keep the DOM lane.
+          # collection rows (text ops, callback and child_deferred rows
+          # included), nested/ordered_deferred rows (element ops with a
+          # compilable child), and content rows (the mixed-content text
+          # channel). raw, wildcard, custom_method, polymorphic and
+          # multi-spelling rows keep the DOM lane.
           def gate_row_kind?(row, register)
             kind = row[2]
             return true if PlanSerializer::CONTENT_KINDS.include?(kind)

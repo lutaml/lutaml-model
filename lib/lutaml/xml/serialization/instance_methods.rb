@@ -91,9 +91,10 @@ module Lutaml
 
         # Build or return the cached declaration plan.
         #
-        # When import_declaration_plan: :lazy (default), builds the plan from
-        # the stored element reference on first call. No-op when no pending
-        # element exists (:eager already set, :skip, or programmatic creation).
+        # When import_declaration_plan: :lazy, builds the plan from the
+        # stored element reference on first call (:eager is the default and
+        # builds during deserialization). No-op when no pending element
+        # exists (:eager already set, :skip, or programmatic creation).
         #
         # @return [DeclarationPlan, nil] The plan or nil
         def import_declaration_plan
