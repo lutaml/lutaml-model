@@ -859,22 +859,37 @@ module Lutaml
 
                   spelling ? spelling.to_s : wr.name.to_s
                 end.uniq
+                # The interpretive pass casts each collected element
+                # through the attribute: a Serializable type builds
+                # model instances from the wrapper; a VALUE target (a
+                # scalar, lutaml-model#1360) reads the child's text, as
+                # the interpretive catch-all does — the wrapper itself
+                # is not the value.
+                target_type = attr.type(register)
+                model_target =
+                  target_type.is_a?(::Class) &&
+                  target_type.include?(::Lutaml::Model::Serialize)
                 elements = []
+                texts = []
                 node.children.each do |child|
                   next unless child.is_a?(::Leptris::XML::Element)
                   next if claimed.include?(child.name)
 
-                  elements << bridge_element(child)
+                  elements << bridge_element(child) if model_target
+                  texts << child.text
                 end
-                next if elements.empty?
+                next if texts.empty?
 
-                # The interpretive pass casts each collected element
-                # through the attribute: String keeps the wrapper,
-                # Serializable types build model instances.
-                results = elements.map do |element|
-                  attr.cast(element, :xml, register,
-                            lutaml_parent: instance,
-                            lutaml_root: instance.lutaml_root || instance)
+                results = texts.each_with_index.map do |text, i|
+                  if model_target
+                    attr.cast(elements[i], :xml, register,
+                              lutaml_parent: instance,
+                              lutaml_root: instance.lutaml_root || instance)
+                  else
+                    attr.cast(text, :xml, register,
+                              lutaml_parent: instance,
+                              lutaml_root: instance.lutaml_root || instance)
+                  end
                 end
                 instance.public_send(
                   :"#{attr.name}=",

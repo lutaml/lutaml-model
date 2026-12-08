@@ -22,13 +22,20 @@ module Lutaml
             return nil unless root && root.name == plan[:tree][:name]
             return nil if PlanHydrator.xsi_nil_below_root?(root)
 
-            PlanHydrator.call(model_class, plan,
-                              plan[:descriptor].walk(root),
-                              node: root,
-                              declaration_plan_mode:
-                                options.fetch(
-                                  :import_declaration_plan, :eager
-                                ))
+            instance = PlanHydrator.call(model_class, plan,
+                                         plan[:descriptor].walk(root),
+                                         node: root,
+                                         register: register,
+                                         declaration_plan_mode:
+                                           options.fetch(
+                                             :import_declaration_plan, :eager
+                                           ))
+            # The same document metadata from_xml's fast path records —
+            # a PlanWalk-parsed root carries the declaration, doctype and
+            # encoding a round trip replays, exactly as a from_xml root
+            # does (#1360).
+            model_class.record_document_metadata(instance, xml, options)
+            instance
           end
         end
       end
