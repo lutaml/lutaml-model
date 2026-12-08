@@ -47,6 +47,7 @@ module Lutaml
       autoload :PlanOrder, "lutaml/xml/leptris/plan_order"
       autoload :PlanSerializer, "lutaml/xml/leptris/plan_serializer"
       autoload :PlanWalk, "lutaml/xml/leptris/plan_walk"
+      autoload :ValueItems, "lutaml/xml/leptris/value_items"
     end
   end
 end
