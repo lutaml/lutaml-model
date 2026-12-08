@@ -15,15 +15,15 @@ module Lutaml
     #
     class Configuration
       attr_reader :default_register
-      # Experimental: whole-document native materialization for plan-
-      # compilable XML models (Leptris::XML::Descriptor walk). Opt-in
-      # while the full semantics audit completes.
+      # Whole-document native materialization for plan-compilable XML
+      # models (Leptris::XML::Descriptor walk), on by default. Turn it
+      # off to run every XML parse on the interpretive lane.
       attr_accessor :xml_plan_fast_path
-      # Ordered/mixed-content models on the plan path: opt-in. The
-      # per-node ordered hydration is FASTER than the interpretive
-      # lane on time but allocates above the downstream budget gates
-      # (niso pnas ratio 1.25); it ships dark until the allocation
-      # diet lands.
+      # Ordered/mixed-content models on the plan path, on by default.
+      # The per-node ordered hydration is faster than the interpretive
+      # lane on time; its allocations sit above the downstream budget
+      # gates (niso pnas ratio 1.25), so a change to this lane is
+      # measured against those gates before it ships.
       attr_accessor :xml_plan_ordered_path
       # #909: when false, XML deserialization skips the per-instance
       # element_order/attribute_order summaries — read-only consumers of

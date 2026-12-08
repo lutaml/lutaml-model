@@ -173,11 +173,11 @@ module Lutaml
 
             mapping = model_class.mappings_for(:xml, register)
             return nil unless compilable_mapping?(mapping)
-            # Ordered/mixed models ride the plan path only when opted
-            # in: the per-node ordered hydration beats the interpretive
-            # lane on time but allocates above the downstream budget
-            # gates (niso pnas ratio 1.25) — it ships dark until the
-            # allocation diet lands.
+            # Ordered/mixed models ride the plan path while the flag is
+            # on (the default): the per-node ordered hydration beats the
+            # interpretive lane on time but allocates above the
+            # downstream budget gates (niso pnas ratio 1.25), so a
+            # change here is measured against those gates.
             if (mapping.ordered? || mapping.mixed_content?) &&
                 !Lutaml::Model::Config.instance.xml_plan_ordered_path
               return opt_out!(:ordered_opt_in)
