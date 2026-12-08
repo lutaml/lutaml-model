@@ -41,6 +41,7 @@ module Lutaml
           end
 
           def []=(object, _value)
+            # rubocop:disable-next Lint/HashCompareByIdentity -- an identity Hash would hold the object strongly and the bucket would never release it
             @refs[object.object_id] = ::WeakRef.new(object)
           end
 
