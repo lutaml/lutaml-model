@@ -53,12 +53,21 @@ RSpec.describe "XML plan fast path: namespace-less models on namespaced document
     expect(parent.from_xml(doc).imagedata.fileref).to eq("x.png")
   end
 
-  it "binds nested children under a prefixed namespace" do
+  # lutaml-model#1360: element identity is (URI, local). A PREFIXED child
+  # is in the prefix's namespace, not in no namespace, so the walk refuses
+  # it for a namespace-less rule — the plan lane's lenient capture used to
+  # bind it and now agrees (an UNPREFIXED child under the same document
+  # keeps binding, asserted below: that is the #932 guarantee).
+  it "refuses nested children spelled with a prefix, like the walk" do
     parent = define_parent
     doc = '<db:imageobject xmlns:db="http://docbook.org/ns/docbook">' \
-          '<db:imagedata fileref="x.png"/></db:imageobject>' 
+          '<db:imagedata fileref="x.png"/></db:imageobject>'
 
-    expect(parent.from_xml(doc).imagedata.fileref).to eq("x.png")
+    walk_lane = Lutaml::Model::Config.with_adapter(xml: :nokogiri) do
+      parent.from_xml(doc)
+    end
+    expect(walk_lane.imagedata).to be_nil
+    expect(parent.from_xml(doc).imagedata).to be_nil
   end
 
   it "keeps binding on namespace-less documents" do

@@ -112,7 +112,8 @@ module Lutaml
             # shared table per parse collapses them to distinct strings.
             intern ||= {}
             buckets = if node && plan[:needs_nodes] && plan[:needs_buckets]
-                        element_buckets(node, plan[:contested_names])
+                        element_buckets(node, plan[:contested_names],
+                                        plan[:unqualified_names])
                       end
             kwargs = attributes_kwargs(plan, value, node, register)
             children, delegates, run_children, element_children =
@@ -719,7 +720,17 @@ module Lutaml
                   count = values.size
                   next if count.zero?
 
-                  cursor = if child_plan[:needs_nodes] && buckets
+                  # The cursor indexes the node bucket by capture
+                  # position, so the two must name the same nodes —
+                  # they do by construction (the row's engine form and
+                  # this plan's unqualified_names discriminate the same
+                  # spellings), except in an ambiguous shared-plan
+                  # graph (the same child model under a namespace-less
+                  # and a namespaced parent): the parent graph's
+                  # lenient capture then runs ahead of this plan's
+                  # buckets. Pair nothing rather than pair wrong.
+                  cursor = if child_plan[:needs_nodes] && selected &&
+                      selected.size == count
                              selected
                            end
                   items = Array.new(count)
@@ -1144,14 +1155,30 @@ module Lutaml
           # plan hydrates from the name view alone — the qualified keys
           # are one array + hash write per child and measured as an
           # allocation regression on element-heavy corpora (niso gate).
-          def element_buckets(node, contested_names = nil)
+          #
+          # A name the plan holds :unqualified (a namespace-less model's
+          # element row, lutaml-model#1360) refuses PREFIXED spellings
+          # here too: the row's engine capture already excludes them, and
+          # the hydrator indexes this bucket by capture position (a
+          # nested row's node cursor) — the two must name the same nodes.
+          # The walk's rule: an unprefixed child binds at any URI (#932),
+          # a prefixed one binds no namespace-less rule. Skipping is
+          # free — the name's rows are the only readers of its bucket.
+          def element_buckets(node, contested_names = nil,
+                              unqualified_names = nil)
             arrays = (Thread.current[GROUP_ARRAY_POOL] ||= [])
             buckets = (Thread.current[NODE_BUCKET_POOL] ||= []).pop || {}
             qualified = contested_names && !contested_names.empty?
+            discriminate = unqualified_names && !unqualified_names.empty?
             node.children.each do |child|
               next unless child.is_a?(::Leptris::XML::Element)
 
               name = child.name
+              if discriminate && unqualified_names.key?(name) &&
+                  !child.prefix.to_s.empty?
+                next
+              end
+
               (buckets[name] ||= arrays.pop || []) << child
               if qualified
                 uri = child.namespace&.href
