@@ -298,6 +298,10 @@ module Lutaml
         # An explicit mapping (#176 profiles) governs the rules and the
         # metadata alike; its own catch-all rule applies.
         xml_mapping = options[:mappings] || mappings_for(:xml, effective_register)
+        # A named-mapping parse runs no ender compiled for it (the
+        # dispatch belongs to the class's own mapping): its unwritten
+        # attributes keep the dense seed's marker (#1358).
+        named_mapping = !options[:mappings].nil?
         base_rules = xml_mapping.mappings(effective_register)
         mappings = base_rules
         # Catch-all rule (map_any_element): iterated like any other,
@@ -547,6 +551,15 @@ module Lutaml
               !rule.treat_omitted?(new_opts) &&
               !rule.render_default &&
               !instance.using_default?(rule_to)
+            # The visit ended without a write; the dense seed's marker
+            # was what the getter answered afterwards (#1358). The
+            # sparse seed keeps no ivar, so the marker goes back —
+            # defined state (a writer's value, a marker already
+            # restored) stays.
+            if instance.is_a?(::Lutaml::Model::Serialize) &&
+                instance.lutaml_sparse_state?
+              instance.lutaml_restore_unwritten_marker(attr, rule_to)
+            end
             next
           end
 
@@ -586,6 +599,15 @@ module Lutaml
         if dispatch&.unmapped_seed && instance.is_a?(::Lutaml::Model::Serialize)
           instance.public_send(dispatch.unmapped_seed)
         end
+        # A named-mapping parse runs no compiled ender (the dispatch is
+        # the class's own mapping's), so every attribute its rules did
+        # not write stays at the marker the dense seed stored (#1358):
+        # the sparse seed keeps no ivar, and the markers go back here.
+        if (dispatch.nil? || named_mapping) &&
+            instance.is_a?(::Lutaml::Model::Serialize) &&
+            instance.lutaml_sparse_state?
+          instance.lutaml_restore_unwritten_markers(effective_register)
+        end
 
         defaults_used.each do |attr_name|
           instance.using_default_for(attr_name)
@@ -594,7 +616,8 @@ module Lutaml
         apply_processing_instruction_deserialization(doc, instance, xml_mapping,
                                                      effective_register)
 
-        apply_all_attributes_deserialization(doc, instance, xml_mapping)
+        apply_all_attributes_deserialization(doc, instance, xml_mapping,
+                                             effective_register)
 
         run_consolidation(instance, effective_register, instance_is_serialize)
 
@@ -605,7 +628,8 @@ module Lutaml
       # rules have consumed their names, every remaining unprefixed
       # attribute matching the rule's pattern lands in the target Hash —
       # names claimed by explicit rules never leak into it.
-      def apply_all_attributes_deserialization(doc, instance, xml_mapping)
+      def apply_all_attributes_deserialization(doc, instance, xml_mapping,
+                                               effective_register)
         rule = xml_mapping.all_attributes_rule
         return if rule.nil?
 
@@ -621,7 +645,18 @@ module Lutaml
 
           remainder[name] = attr.value
         end
-        return if remainder.empty?
+        if remainder.empty?
+          # Nothing to capture; the dense seed's marker was the value
+          # the getter answered (#1358). The sparse seed keeps no ivar,
+          # so the marker goes back.
+          if instance.is_a?(::Lutaml::Model::Serialize) &&
+              instance.lutaml_sparse_state?
+            instance.lutaml_restore_unwritten_marker(
+              instance.class.attributes(effective_register)[rule.to], rule.to
+            )
+          end
+          return
+        end
 
         instance.public_send(:"#{rule.to}=", remainder)
         instance.value_set_for(rule.to) if instance.is_a?(::Lutaml::Model::Serialize)
@@ -1158,6 +1193,20 @@ _effective_register)
 
         lines = rules.each_with_index.filter_map do |rule, index|
           record = records[rule]
+          if record.unmatched_mode == :drop
+            # The omission gate writes nothing; the dense seed's stored
+            # marker was what the getter answered. The sparse seed keeps
+            # no ivar, so the marker goes back for an unwritten
+            # attribute — `defined?` keeps a writer's value and a dense
+            # seed's marker (which is defined) untouched.
+            marker = if record.attr.collection?
+                       "Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION"
+                     else
+                       "Lutaml::Model::UninitializedClass.instance"
+                     end
+            next "@#{rule.to} = #{marker} " \
+                 "if !visit.include?(#{index}) && !defined?(@#{rule.to})"
+          end
           next unless record.unmatched_mode == :write_nil && !record.attr.collection?
 
           # The marker guard is the per-rule replay's own (#922): a
@@ -1171,7 +1220,11 @@ _effective_register)
           absent_guard = "!defined?(@#{rule.to}) || #{guard}"
 
           if record.attr.cast_value(nil, register_id).nil?
-            "@#{rule.to} = nil if #{guard} unless visit.include?(#{index})"
+            # The nil is a written state (the getter answers nil, the
+            # walk-side marker restore stays off it), so an unwritten
+            # sparse ivar takes the write too (#1358).
+            "@#{rule.to} = nil if (!defined?(@#{rule.to}) || #{guard}) " \
+              "unless visit.include?(#{index})"
           else
             # A type whose cast of nil is something else (an absent OnOff
             # flag is false) takes the absent pass the plan lane and
@@ -2111,7 +2164,16 @@ effective_register = lutaml_register)
           return false if matched
         end
 
-        return true if mode == :drop
+        if mode == :drop
+          # The omission gate ended the visit untouched. The dense seed
+          # had stored the marker the getter then answered; the sparse
+          # seed keeps no ivar, so the marker goes back physically and
+          # the getter keeps the dense observable. Defined state — a
+          # writer's value, or a marker an earlier restore put back —
+          # stays (#922).
+          instance.lutaml_restore_unwritten_marker(record.attr, rule.to)
+          return true
+        end
 
         # The visited path picks the default branch only while the
         # attribute still reads as default-valued; once another rule
@@ -2139,13 +2201,12 @@ effective_register = lutaml_register)
           instance.seed_absent_attribute(rule_to, record.attr, register,
                                          record.replay_setter,
                                          record.raw_reader)
-        elsif !instance.lutaml_attribute_untouched?(rule_to)
-          # The parsed writer marks the attribute set itself. On the
-          # sparse deserialization seed (#1358) a plain attribute
-          # nothing wrote keeps no ivar, which already reads as the nil
-          # this write would store — the unmapped-absent seed leaves it
-          # undefined the same way, so the replay does too, and the
-          # default mark below carries the state on either lane.
+        else
+          # The visit ended at nil through the default value map: the
+          # replay writes it, sparsity included (#1358). The write is
+          # what keeps the walk's nil observable a WRITTEN state — the
+          # walk-side marker restore only covers attributes no ender
+          # touched.
           instance.public_send(record.replay_writer, nil)
         end
         true

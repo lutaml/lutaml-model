@@ -926,7 +926,8 @@ module Lutaml
               # Untouched on the sparse seed: no ivar, which reads as the
               # shared sentinel's empty state.
               current = [] if current.equal?(LAZY_EMPTY_COLLECTION) ||
-                (current.nil? && !instance_variable_defined?(:"@#{name}"))
+                (lutaml_sparse_state? &&
+                 current.nil? && !instance_variable_defined?(:"@#{name}"))
               new_value = current.is_a?(Array) ? current + [value] : value
               instance_variable_set(:"@#{name}", new_value)
               record_mutation(name, value)
@@ -940,7 +941,8 @@ module Lutaml
             value = reg_attr.cast_value(value, lutaml_register)
             current = instance_variable_get(:"@#{name}")
             if (current.equal?(LAZY_EMPTY_COLLECTION) ||
-                (current.nil? && !instance_variable_defined?(:"@#{name}"))) &&
+                (lutaml_sparse_state? &&
+                 current.nil? && !instance_variable_defined?(:"@#{name}"))) &&
                 (value.nil? || Lutaml::Model::Utils.uninitialized?(value))
               # Sentinel stays — no allocation for empty collections
             else

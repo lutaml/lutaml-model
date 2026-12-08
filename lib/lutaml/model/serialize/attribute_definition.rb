@@ -516,7 +516,8 @@ module Lutaml
                 # ivar at all. A nil the caller stored is a state of its
                 # own and takes the write below.
                 if (current.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION) ||
-                    (current.nil? && !instance_variable_defined?(:@#{name}))) &&
+                    (lutaml_sparse_state? &&
+                     current.nil? && !instance_variable_defined?(:@#{name}))) &&
                     (value.nil? || Lutaml::Model::Utils.uninitialized?(value))
                   # Sentinel stays — no allocation for truly empty collections
                 else
@@ -533,7 +534,8 @@ module Lutaml
                 value_set_for(:#{name})
                 current = @#{name}
                 if (current.equal?(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION) ||
-                    (current.nil? && !instance_variable_defined?(:@#{name}))) &&
+                    (lutaml_sparse_state? &&
+                     current.nil? && !instance_variable_defined?(:@#{name}))) &&
                     (value.nil? || Lutaml::Model::Utils.uninitialized?(value))
                 else
                   @#{name} = value

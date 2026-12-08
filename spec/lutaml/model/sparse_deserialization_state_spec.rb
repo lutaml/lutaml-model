@@ -221,20 +221,31 @@ RSpec.describe "sparse deserialization instance state" do
   end
 
   describe "the raw-state markers" do
-    it "answers the same marker shape on either lane" do
-      models = %i[leptris nokogiri].map do |lane|
-        Lutaml::Model::Config.with_adapter(xml: lane) do
-          SparseInstanceStateSpec::Wide.from_xml("<wide/>")
-        end
+    it "answers the marker question on either lane, densely on the walk" do
+      plan_model = Lutaml::Model::Config.with_adapter(xml: :leptris) do
+        SparseInstanceStateSpec::Wide.from_xml("<wide/>")
+      end
+      walk_model = Lutaml::Model::Config.with_adapter(xml: :nokogiri) do
+        SparseInstanceStateSpec::Wide.from_xml("<wide/>")
       end
 
-      models.each do |model|
-        expect(model.__lutaml_raw_name)
-          .to be(Lutaml::Model::UninitializedClass.instance)
-        expect(model.__lutaml_raw_items)
-          .to be(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
-        expect(model.using_default?(:items)).to be(true)
-      end
+      # The plan lane keeps no ivar for an unwritten attribute; the raw
+      # reader answers its marker. The walk ends dense: the nil the
+      # replay wrote (a mapped attribute), or the marker stored for a
+      # visit that ended without a write. The getters agree on either
+      # lane, which is the contract.
+      expect(plan_model.__lutaml_raw_name)
+        .to be(Lutaml::Model::UninitializedClass.instance)
+      expect(walk_model.__lutaml_raw_name).to be_nil
+      expect(plan_model.name).to be_nil
+      expect(walk_model.name).to be_nil
+
+      expect(plan_model.__lutaml_raw_items)
+        .to be(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
+      expect(walk_model.__lutaml_raw_items)
+        .to be(Lutaml::Model::Serialize::LAZY_EMPTY_COLLECTION)
+      expect(plan_model.using_default?(:items)).to be(true)
+      expect(walk_model.using_default?(:items)).to be(true)
     end
 
     it "sees a value a custom writer assigned through the raw reader" do
