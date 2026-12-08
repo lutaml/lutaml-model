@@ -137,6 +137,38 @@ RSpec.describe Lutaml::Model::Store do
     end
   end
 
+  describe "bucket implementation (leptris-ruby#702)" do
+    it "keeps ObjectSpace::WeakMap out of the store below Ruby 3.4, where its exit-time teardown can double-free entries" do
+      skip "Ruby 3.4+ keeps ObjectSpace::WeakMap" if RUBY_VERSION >= "3.4"
+
+      bucket = described_class.instance.instance_variable_get(:@store)[model_class.to_s]
+      expect(bucket).not_to be_a(::ObjectSpace::WeakMap)
+    end
+
+    it "collects an unreferenced registered object on every Ruby" do
+      obj = model_class.new(id: "gc-target")
+      described_class.register(obj)
+      expect(described_class.store[model_class.to_s].map(&:id)).to include("gc-target")
+
+      obj = nil
+      GC.start
+      expect(described_class.store[model_class.to_s].map(&:id)).not_to include("gc-target")
+    end
+
+    it "yields only live objects through each_live and prunes the dead ones" do
+      keeper = model_class.new(id: "keep")
+      described_class.register(keeper)
+      dropped = model_class.new(id: "drop")
+      described_class.register(dropped)
+      dropped = nil
+      GC.start
+
+      live = described_class.store[model_class.to_s].map(&:id)
+      expect(live).to include("keep")
+      expect(live).not_to include("drop")
+    end
+  end
+
   describe "#store" do
     it "returns only live objects" do
       obj1 = model_class.new(id: "keep")

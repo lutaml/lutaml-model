@@ -21,7 +21,61 @@ module Lutaml
       # allocated one finalizer-registering object per instance
       # (lutaml-model#695) and dominated GC cycles on instance-heavy
       # parses.
-      WeakBucket = ::ObjectSpace::WeakMap
+      #
+      # Ruby < 3.4 does not get the WeakMap: its teardown at process
+      # exit can free an entry twice (leptris-ruby#702 — glibc "double
+      # free or corruption" in wmap_free_table_i under
+      # rb_objspace_call_finalizer, one abort in about forty runs with
+      # the allocator perturbed; this Store's buckets were 1,364 of the
+      # 1,375 live WeakMaps at exit). Those Rubies take the WeakRef
+      # bucket instead: it pays #695's cost where it cannot be avoided,
+      # and the process cannot abort at exit.
+      if RUBY_VERSION >= "3.4"
+        WeakBucket = ::ObjectSpace::WeakMap
+      else
+        class WeakRefBucket
+          include Enumerable
+
+          def initialize
+            @refs = {}
+          end
+
+          def []=(object, _value)
+            @refs[object.object_id] = ::WeakRef.new(object)
+          end
+
+          def each_key
+            return enum_for(:each_key) unless block_given?
+
+            @refs.delete_if do |_object_id, ref|
+              object = live_target(ref)
+              if object
+                yield object
+                false
+              else
+                true
+              end
+            end
+            self
+          end
+
+          def each
+            return enum_for(:each) unless block_given?
+
+            each_key { |object| yield [object, true] }
+            self
+          end
+
+          private
+
+          def live_target(ref)
+            ref.__getobj__ if ref.weakref_alive?
+          rescue ::WeakRef::RefError
+            nil
+          end
+        end
+        WeakBucket = WeakRefBucket
+      end
 
       class << self
         def instance
