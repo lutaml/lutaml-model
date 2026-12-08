@@ -55,6 +55,14 @@ module Lutaml
         # by local name whatever the prefix ("capture any element with
         # that name"), so a raw row keeps the any-qualification form.
         ROW_KINDS_NS_UNQUALIFIED = %i[scalar collection nested callback].freeze
+        # Compiled row kinds that bind REAL elements through an engine
+        # :raw row — deferred subtrees and interpretive islands. The walk
+        # refuses a prefixed child for these exactly as for any other
+        # element rule (identity is (URI, local)), so they take the
+        # :unqualified form too; only a raw CAPTURE (:raw, the intent
+        # "any element with that name") stays any-qualification.
+        DEFERRED_ROW_KINDS_NS_UNQUALIFIED =
+          %i[ordered_deferred child_deferred custom_method polymorphic].freeze
         # Row kinds whose hydration can dispatch per source node —
         # the only safe claimants of a contested (multi-row) name.
         PER_NODE_ROW_KINDS = %i[nested ordered_deferred
@@ -67,6 +75,10 @@ module Lutaml
         # Capture rows the hydrator can merge in document order.
         MERGEABLE_COLLECTION_ROW_KINDS =
           %i[scalar collection collection_cb collection_native].freeze
+        # Tree row kinds whose descriptor slot carries a child plan —
+        # the plan graph recurses through them (Descriptor.build's
+        # flatten_plan).
+        PLANNED_TREE_ROW_KINDS = %i[nested ordered_deferred].freeze
 
         # Signature holder: the (attribute count, rule count) a plan was
         # compiled against, keyed like PLAN_CACHE.
@@ -441,23 +453,11 @@ module Lutaml
             # prefixed namespace (#932) — the interpretive matcher's
             # unprefixed-any-URI behavior; elements (unlike attributes)
             # inherit the default xmlns, so the strict no-URI default
-            # dropped every child of a namespaced document.
+            # dropped every child of a namespaced document. The
+            # :unqualified forms below win over the flag wherever a row
+            # or plan carries one, so the lenient superset stays only
+            # where the walk itself is lenient.
             flags << :ns_lenient
-
-            # Namespace-less model child rows bind the strict unwritten
-            # spelling (bare, or inherited default xmlns) — the
-            # interpretive matcher's exact no-namespace semantic,
-            # refusing prefixed spellings where the ns_lenient
-            # superset bound them. Rows with an explicit form (rule ns,
-            # type ns, :none, :any) are untouched; name-matched element
-            # row kinds only.
-            if model_ns.nil?
-              rows.each do |r|
-                next if r[:ns]
-
-                r[:ns] = :unqualified if ROW_KINDS_NS_UNQUALIFIED.include?(r[:kind])
-              end
-            end
 
             tree = { name: mapping.root_element.to_s,
                      attributes: plan_attrs, children: rows }
@@ -495,6 +495,30 @@ module Lutaml
                         type_tag: wildcard_tag }
             end
 
+            # A namespace-less model's element rows bind the strict
+            # unwritten spelling (bare, or inherited default xmlns) — the
+            # interpretive matcher's exact no-namespace semantic,
+            # refusing prefixed spellings where the ns_lenient superset
+            # bound them. Element identity is (URI, local), never the
+            # local name alone: a PREFIXED child binds no namespace-less
+            # rule, while an UNPREFIXED one binds at any URI — a
+            # default-xmlns document keeps its children (#932,
+            # lutaml-model#1360). Rows with an explicit form (rule ns,
+            # type ns, :none, :any) are untouched.
+            #
+            # The plan graph is walked first: a nested row's engine form
+            # is its CHILD plan's own (see engine_plan), so which plans
+            # may carry it decides both the forms and the node-bucket
+            # discrimination below.
+            lenient_plans = {}.compare_by_identity
+            mark_lenient_plans(tree, false, lenient_plans,
+                               {}.compare_by_identity, {}.compare_by_identity)
+            unqualified_names =
+              if model_ns.nil?
+                apply_unqualified_forms(rows, compiled, register, contested,
+                                        lenient_plans)
+              end
+
             # leptris#1966: the descriptor freezes the tree's slot
             # table — it must see the tree FINAL. The wildcard
             # catch-all above used to append to `rows` AFTER this
@@ -512,11 +536,11 @@ module Lutaml
               # the source may spell it bare or with the parent's
               # prefix, and the instance's own format preservation
               # decides the spelling on the way out.
-              descriptor = ::Leptris::XML::Descriptor.build(
-                **tree, children: rows.map do |r|
-                  r[:ns] == :blank ? r.except(:ns) : r
-                end
-              )
+              engine = engine_plan(tree, lenient_plans, {}.compare_by_identity)
+              engine[:children] = engine[:children].map do |r|
+                r[:ns] == :blank ? r.except(:ns) : r
+              end
+              descriptor = ::Leptris::XML::Descriptor.build(**engine)
             rescue StandardError
               return nil
             end
@@ -551,7 +575,140 @@ module Lutaml
               needs_buckets: compiled.any? { |row| BUCKET_ROW_KINDS.include?(row[2]) },
               contested_names: contested.empty? ? nil : contested,
               ns_attr_names: ns_attr_names.empty? ? nil : ns_attr_names,
+              unqualified_names: unqualified_names,
               wildcard_tag: (wildcard_tag if defined?(wildcard_tag)) }
+          end
+
+          # The :unqualified ns forms of a namespace-less model's element
+          # rows, and the wire names whose SOURCE-NODE selection must
+          # refuse the same prefixed spellings.
+          #
+          # The engine honors the row form on :scalar / :collection /
+          # :callback / :raw rows, so those rows are finished here. A
+          # :nested row matches by its CHILD plan's own form instead (the
+          # engine ignores the row's), which is what the plan-graph walk
+          # decides (engine_plan); the hydrator's node-bucket cursor is
+          # indexed by capture position, so a nested row's name joins the
+          # discrimination set exactly when its child plan carries the
+          # form and the two stay aligned.
+          #
+          # Skipped: rows with an explicit form, a prefixed wire name
+          # ("x:leaf" is spelled with that prefix — the form would refuse
+          # its own spelling, the walk binds it by exact namespaced name),
+          # a contested name (those rows dispatch by (URI, local)), and a
+          # deferred row whose child declares a namespace of its own (the
+          # walk's alias branch binds a prefixed child in the type's URI
+          # family there, which the form cannot express).
+          #
+          # Returns a frozen {wire_name => true} hash, or nil.
+          def apply_unqualified_forms(rows, compiled, register, contested,
+                                      lenient_plans)
+            names = nil
+            rows.each_with_index do |row, i|
+              next if row[:ns]
+
+              entry = compiled[i]
+              kind = entry[2]
+              name = row[:name]
+              eligible = !name.to_s.include?(":") &&
+                !contested.include?(name)
+              if ROW_KINDS_NS_UNQUALIFIED.include?(row[:kind])
+                next unless eligible
+
+                row[:ns] = :unqualified
+              end
+              next unless eligible
+
+              if row[:kind] == :nested
+                child = row[:plan]
+                if child[:ns].nil? && !lenient_plans.key?(child)
+                  (names ||= {})[name] = true
+                end
+              elsif DEFERRED_ROW_KINDS_NS_UNQUALIFIED.include?(kind) &&
+                  namespace_free_child?(entry[0], entry[1], entry[5],
+                                        register)
+                row[:ns] = :unqualified
+                (names ||= {})[name] = true
+              end
+            end
+            names&.freeze
+          end
+
+          # Whether a deferred row's child is namespace-free: the rule
+          # declares no namespace, and its type no URI family a prefixed
+          # child could legitimately belong to (the walk's alias branch).
+          def namespace_free_child?(rule, attr, row_type, register)
+            return false if rule.namespace_set?
+
+            type = row_type || attr.type(register)
+            return true unless serializable_type?(type)
+
+            plan_namespace(type, type.mappings_for(:xml, register),
+                           register).nil?
+          end
+
+          # Which plans of a graph must keep the lenient capture. A plan
+          # is lenient when ANY embedding asks for it, so a shared plan
+          # (the same child model under several parents) keeps today's
+          # behavior rather than guessing per parent — one copy per plan
+          # object is also what keeps the engine graph isomorphic to
+          # plan[:tree] (engine_plan).
+          def mark_lenient_plans(tree, lenient_here, lenient, seen_lenient,
+                                 seen_plain)
+            seen = lenient_here ? seen_lenient : seen_plain
+            return if seen.key?(tree)
+
+            seen[tree] = true
+            lenient[tree] = true if lenient_here
+            (tree[:children] || []).each do |row|
+              next unless row[:plan]
+
+              mark_lenient_plans(row[:plan], lenient_embedding?(tree, row),
+                                 lenient, seen_lenient, seen_plain)
+            end
+          end
+
+          # Whether an embedding of a child plan cannot be spelled as the
+          # UNQUALIFIED form: the parent model declares a namespace (the
+          # walk binds a prefixed child in the PARENT's own URI there —
+          # its parent-URI branch, which one form cannot express), the row
+          # carries a form of its own, or the child model declares a
+          # namespace (its URI family plus the unprefixed case, likewise
+          # one form too many).
+          def lenient_embedding?(tree, row)
+            !tree[:ns].nil? ||
+              (row[:ns] && row[:ns] != :unqualified) ||
+              !row[:plan][:ns].nil?
+          end
+
+          # The engine-facing plan graph: a copy isomorphic to +tree+ —
+          # one copy per unique plan object, the same DAG sharing, the
+          # same row order — with every eligible namespace-less plan
+          # carrying the UNQUALIFIED element form (PLAN_NS_UNQUALIFIED:
+          # the unwritten spelling, binding an unprefixed child at any
+          # URI and refusing a prefixed one, #932/#1360).
+          #
+          # A :nested row matches by its CHILD plan's own ns form; the
+          # engine ignores the row's, so the form belongs on the plan.
+          # The lutaml-side tree keeps ns: nil — the serializer reads it
+          # as "no namespace of its own" (Namespaces#spell, nested_form).
+          # The copy must stay flatten-isomorphic to plan[:tree]: the
+          # emission lane numbers its slots off plan[:tree] while the ops
+          # run against this descriptor (leptris#1966).
+          def engine_plan(tree, lenient, memo)
+            return memo[tree] if memo.key?(tree)
+
+            copy = tree.dup
+            memo[tree] = copy
+            copy[:ns] = :unqualified if tree[:ns].nil? && !lenient.key?(tree)
+            copy[:children] = (tree[:children] || []).map do |row|
+              if PLANNED_TREE_ROW_KINDS.include?(row[:kind]) && row[:plan]
+                row.merge(plan: engine_plan(row[:plan], lenient, memo))
+              else
+                row
+              end
+            end
+            copy
           end
 
           # Attribute rows: identity is (URI, local) (lutaml-model#744).
