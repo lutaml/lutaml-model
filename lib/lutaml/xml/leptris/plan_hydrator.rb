@@ -610,6 +610,30 @@ module Lutaml
                 # use), the subtree fragment-parses interpretively.
                 if buckets && row_memo[idx]
                   child_type, child_plan, child_register, contested = row_memo[idx]
+                  if child_plan.nil?
+                    # The child's plan opted out (its compile returned
+                    # nil — shared_collection_unsafe and friends): the
+                    # island path. Each source node casts through the
+                    # attribute's full interpretive machinery — the
+                    # child_deferred semantics on this row.
+                    contested_uri = if plan[:contested_names]&.include?(name)
+                                      child_type_uri(attr, register)
+                                    end
+                    elements = deferred_elements(value, name, buckets,
+                                                 contested_uri)
+                    next if elements.empty?
+
+                    results = elements.map do |element|
+                      attr.cast(element, :xml, register,
+                                **deferred_cast_options(rule))
+                    end
+                    next if results.empty?
+
+                    (children ||= []).concat(results)
+                    assign(kwargs, delegates, delegate, rule, attr,
+                           attr.collection? ? results : results.first)
+                    next
+                  end
                   selected = child_selection(buckets, name, child_plan, contested)
                   # Most rows match nothing on most nodes: no Array for
                   # them (the map below minted two per empty selection).
@@ -701,6 +725,30 @@ module Lutaml
                 spellings[[rule, attr]] << grouped[spelling.to_s].to_a
               when :nested
                 child_type, child_plan, child_register, contested = row_memo[idx]
+                if child_plan.nil?
+                  # The child's plan opted out (its compile returned
+                  # nil — shared_collection_unsafe and friends): the
+                  # island path. Each source node casts through the
+                  # attribute's full interpretive machinery — the
+                  # child_deferred semantics on this row.
+                  contested_uri = if plan[:contested_names]&.include?(name)
+                                    child_type_uri(attr, register)
+                                  end
+                  elements = deferred_elements(value, name, buckets,
+                                               contested_uri)
+                  next if elements.empty?
+
+                  results = elements.map do |element|
+                    attr.cast(element, :xml, register,
+                              **deferred_cast_options(rule))
+                  end
+                  next if results.empty?
+
+                  (children ||= []).concat(results)
+                  assign(kwargs, delegates, delegate, rule, attr,
+                         attr.collection? ? results : results.first)
+                  next
+                end
                 selected = child_selection(buckets, name, child_plan, contested)
                 if selected && contested
                   # Contested name: the walk's grouped values cross-echo
@@ -1242,10 +1290,16 @@ module Lutaml
               next nil unless CHILD_ROW_KINDS.include?(kind)
 
               child_type = row_type || attr.type(register)
-              child_plan = PlanCompiler.compile(child_type, register)
+              # The child compiles in ITS register, the same contract
+              # the compiler classifies rows under (#876): resolved
+              # after the parent, the child's own symbol types used to
+              # miss here, the compile rescued to nil, and the
+              # :ordered_deferred/:nested row then dereferenced the
+              # nil plan (metanorma-iso STS, 0.8.215).
               child_register = Lutaml::Model::Register.resolve_for_child(
                 child_type, register
               )
+              child_plan = PlanCompiler.compile(child_type, child_register)
               [child_type, child_plan, child_register,
                contested_name?(plan, rule)]
             end
