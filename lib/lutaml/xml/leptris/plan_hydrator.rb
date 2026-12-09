@@ -115,11 +115,14 @@ module Lutaml
                         element_buckets(node, plan[:contested_names],
                                         plan[:unqualified_names])
                       end
-            kwargs = attributes_kwargs(plan, value, node, register)
+            absent_bound = []
+            kwargs = attributes_kwargs(plan, value, node, register,
+                                       absent_bound)
             children, delegates, run_children, element_children =
               children_kwargs(model_class, plan, value, buckets, register,
                               intern, node: node, parent_prefix: own_prefix,
-                                      into: kwargs)
+                                      into: kwargs,
+                                      absent_bound: absent_bound)
             # A collection absent from the document keeps the
             # deserialization seed's lazy sentinel and its default mark
             # — the interpretive parse's state. The reader materializes
@@ -129,6 +132,29 @@ module Lutaml
             # compiled writers, from_hash semantics — measured ~30x on
             # hydration-heavy corpora versus the generic constructor.
             instance = model_class.instantiate(kwargs, register)
+            # The walk's unmatched replay ends its plain-absent scalars
+            # with a raw nil through the parsed writer under the default
+            # mark, and only while the attribute still reads as
+            # default-valued — a sibling writer's assignment stays (#922).
+            # The same guarded pass here, or this lane's raw state stays
+            # at the compiled seed's marker (defaults dimension,
+            # lutaml-model#1395).
+            absent_bound.each do |rule|
+              next unless instance.using_default?(rule.to)
+
+              writer = rule.class.parsed_assign_writer(model_class, rule.to)
+              # The walk's replay writes the PARSED writer — the raw
+              # setter would flag the parse as mutated (the state
+              # dimension).
+              next unless writer
+
+              instance.public_send(writer, nil)
+              instance.using_default_for(rule.to)
+            end
+            # The interpretive flow's final step after the replay
+            # (model_transform.rb: the parsed instance stays pristine) —
+            # the same clear covers the writes above.
+            instance.clear_mutated_after_parse!
             instance.lutaml_parent = parent if parent
             instance.lutaml_root ||= parent&.lutaml_root || parent
             instance.xml_namespace_prefix = own_prefix if own_prefix
@@ -260,7 +286,8 @@ module Lutaml
             Lutaml::Model::Config.default_register
           end
 
-          def attributes_kwargs(plan, value, node = nil, register = nil)
+          def attributes_kwargs(plan, value, node = nil, register = nil,
+                                _absent_bound = nil)
             register ||= Lutaml::Model::Config.default_register
             kwargs = {}
             sole_claimants = sole_claimant_names(plan)
@@ -388,6 +415,20 @@ module Lutaml
             end
           end
 
+          # The absent-scalar class the interpretive visit binds nil for:
+          # no default (cast(nil) is nil), no enum, not a collection, and
+          # no delegation — the rows the walk's unmatched replay ends
+          # with a raw nil through the parsed writer, custom readers and
+          # nested model types included (the replay writes the parsed
+          # writer, never the custom reader). Everything else keeps this
+          # lane's absent mark (the audit's settled rows).
+          def plain_absent_scalar?(rule, attr, register)
+            rule.delegate.nil? &&
+              attr && !attr.collection? &&
+              attr.default_kind == :none && attr.options[:values].nil? &&
+              attr.cast_value(nil, register).nil?
+          end
+
           def empty_capture_value(rule, attr, marked)
             marked ? mapped_nil_value(rule, attr) : mapped_empty_value(rule)
           end
@@ -500,7 +541,8 @@ module Lutaml
           # wait for the instance (their target object must exist).
           def children_kwargs(_model_class, plan, value, buckets = nil,
                               register = nil, intern = {}, node: nil,
-                              parent_prefix: nil, into: nil)
+                              parent_prefix: nil, into: nil,
+                              absent_bound: nil)
             register ||= Lutaml::Model::Config.default_register
             grouped, tagged, run_children = group_children(value,
                                                            plan[:row_tags])
@@ -571,6 +613,19 @@ module Lutaml
                     # interpretive apply_value_map on the uninitialized
                     # sentinel) — nil, the typed empty, or nothing.
                     v = mapped_omitted_value(rule, attr)
+                    if v == :skip && plain_absent_scalar?(rule, attr,
+                                                          register)
+                      # A plain absent scalar mirrors the interpretive
+                      # visit: the walk's unmatched replay ends it with
+                      # a raw nil through the parsed writer under the
+                      # default mark (92c8ce26), while this lane's
+                      # compiled seed keeps the uninitialized marker.
+                      # The name rides to hydrate — the binding happens
+                      # post-instantiate, guarded by using_default? so a
+                      # sibling writer's assignment stays (#922).
+                      absent_bound << rule if absent_bound
+                      next
+                    end
                   end
                 end
                 # A bound nil is a state of its own (the nil-marked
@@ -819,6 +874,19 @@ module Lutaml
             # every consumer above copied or read them in place.
             element_children = !grouped.empty?
             release_group_buckets(grouped, tagged)
+            # The walk's unmatched replay ends EVERY plain absent scalar
+            # rule — element rules' early exits (:nested islands, empty
+            # selections, opted-out child plans) included — with a raw
+            # nil through the parsed writer and the default mark. The
+            # sweep mirrors that for the rows no arm bound: one place
+            # instead of four arm-local copies (attrs/reordered family,
+            # lutaml-model#1395).
+            rows.each do |(rule, attr, _kind)|
+              next if kwargs.key?(rule.to) ||
+                !plain_absent_scalar?(rule, attr, register)
+
+              absent_bound << rule if absent_bound
+            end
             [children, delegates, run_children, element_children]
           end
 
