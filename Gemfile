@@ -37,7 +37,7 @@ gem "rexml"
 # pins the XSD lane's targetNamespace qualification (leptris#2158,
 # first shipped in 1.9.443.0) so CI validates against the enforcing
 # engine; consumer runtime support stays at MIN_LEPTRIS_VERSION.
-gem "leptris", ">= 1.9.443.0", "< 1.9.466.0" # dev floor: RAW op (leptris#1941) capability line plus the XSD targetNamespace enforcement (leptris#2158); the ceiling excludes 1.9.466.0, whose plan walk hydrates a reordered attribute as absent (lutaml-model#1392); MIN_LEPTRIS_VERSION tracks the consumer floor, and the emission lane additionally version-gates namespaced trees to >= 1.9.407.0 (attr ns_prefix deep-copy, leptris#1967/#1968)
+gem "leptris", ">= 1.9.443.0" # dev floor: RAW op (leptris#1941) capability line plus the XSD targetNamespace enforcement (leptris#2158); MIN_LEPTRIS_VERSION tracks the consumer floor, and the emission lane additionally version-gates namespaced trees to >= 1.9.407.0 (attr ns_prefix deep-copy, leptris#1967/#1968)
 gem "teptris"
 gem "yeptris" unless Gem.win_platform?
 # TODO: revert rng branch to main when lutaml/rng#32 is merged
