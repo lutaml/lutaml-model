@@ -26,10 +26,29 @@ module Lutaml
               "$schema" => options[:schema],
               "$id" => options[:id],
               "description" => options[:description],
-              "$defs" => Generator::DefinitionsCollection.from_classes(klasses).to_schema,
+              "$defs" => generate_definitions(klasses),
             }.compact
 
             format_schema(schema, options)
+          end
+
+          # Add documentation to the shared definition graph so both formats
+          # retain descriptions on nested models and on property references.
+          def generate_definitions(klasses)
+            collection = Generator::DefinitionsCollection.from_classes(klasses)
+            schema = collection.to_schema
+            collection.definitions.each do |definition|
+              model = definition.type
+              entry = schema.fetch(definition.name)
+              entry["description"] = model.desc if model.desc
+              model.attributes.each_value do |attribute|
+                next unless attribute.desc
+
+                name = attribute.name.to_s.gsub("::", "_")
+                entry["properties"].fetch(name)["description"] = attribute.desc
+              end
+            end
+            schema
           end
         end
 
@@ -61,7 +80,7 @@ module Lutaml
         end
 
         def generate_definitions(klass)
-          Generator::DefinitionsCollection.from_class(klass).to_schema
+          self.class.generate_definitions([klass])
         end
 
         def generate_polymorphic_definitions(attr)
