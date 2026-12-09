@@ -27,14 +27,6 @@ module Lutaml
       # engine cannot parse.
       MIN_LEPTRIS_VERSION = "1.9.443.0"
 
-      # Engines known to break the plan lane's contracts, excluded
-      # regardless of the floor: 1.9.466.0's plan walk hydrates a
-      # reordered attribute as absent — the uninitialized marker
-      # through the getter where the document carries a value
-      # (lutaml-model#1392). Bundles on a listed engine take the
-      # interpretive walk until the engine ships the fix.
-      KNOWN_BAD_LEPTRIS_VERSIONS = ["1.9.466.0", "1.9.467.0"].freeze
-
       # Memoized: the compiler consults this on every cache hit (per
       # child row per node), and the comparison minted a Gem::Version
       # per call — visible in the niso ordered-lane allocation profile.
@@ -47,9 +39,7 @@ module Lutaml
             spec = Gem.loaded_specs["leptris"]
             return false unless spec
 
-            version = spec.version
-            version >= Gem::Version.new(MIN_LEPTRIS_VERSION) &&
-              !KNOWN_BAD_LEPTRIS_VERSIONS.include?(version.to_s)
+            spec.version >= Gem::Version.new(MIN_LEPTRIS_VERSION)
           else
             false
           end
