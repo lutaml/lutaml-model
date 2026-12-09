@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "json"
 require "lutaml/model/lml/ordered_content"
 require_relative "../../support/lml_order_fixtures"
 
@@ -20,7 +19,7 @@ RSpec.describe Lutaml::Model::Lml::OrderedContent do
   end
 
   def json_cycle(tokens)
-    JSON.parse(JSON.generate(tokens))
+    Yeptris::JSON.load(Yeptris::JSON.dump(tokens))
   end
 
   describe "mixed content round trip" do

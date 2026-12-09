@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
@@ -136,14 +135,14 @@ RSpec.describe "LML bundle import/export" do
 
     it "accepts a Bundle, its Hash form and its JSON text alike" do
       plain = lml.export_bundle(LmlMappingFixtures::Doc)
-      forms = [plain, plain.to_h, JSON.generate(plain.to_h)]
+      forms = [plain, plain.to_h, Yeptris::JSON.dump(plain.to_h)]
       ids = forms.map { |form| lml.import_bundle(form).keys }
       expect(ids.uniq.length).to eq(1)
       expect(ids.first).to eq(plain.models.keys.sort)
     end
 
     it "names an invalid bundle instead of importing part of it" do
-      broken = JSON.parse(JSON.generate(bundle.to_h))
+      broken = Yeptris::JSON.load(Yeptris::JSON.dump(bundle.to_h))
       broken["roots"] = ["Missing@default"]
       expect(refusal { lml.import_bundle(broken) }.reason).to eq(:dangling_reference)
       expect(refusal { lml.import_bundle("{not json") }.reason).to eq(:invalid_document)
@@ -159,7 +158,7 @@ RSpec.describe "LML bundle import/export" do
       expect(kennel.animals.map(&:class)).to eq(
         [classes["LmlImportFixtures::Dog@default"], classes["LmlImportFixtures::Animal@default"]],
       )
-      expect(kennel.to_json).to eq(JSON.generate(JSON.parse(kennel_json)))
+      expect(kennel.to_json).to eq(Yeptris::JSON.dump(Yeptris::JSON.load(kennel_json)))
     end
   end
 
@@ -212,9 +211,9 @@ RSpec.describe "LML bundle import/export" do
 
     let(:child_script) do
       <<~'RUBY'
-        require "json"
+        require "yeptris_contract_fallback"
         require "lutaml/model"
-        payload = JSON.parse(File.read(ARGV.fetch(0)))
+        payload = ::Yeptris::JSON.load(File.read(ARGV.fetch(0)))
         Lutaml::Model::Config.xml_adapter_type = payload.fetch("xml_adapter").to_sym
         lml = Lutaml::Model::Lml
         result = { "source_constants" => %w[LmlMappingFixtures LmlOrderFixtures LmlImportFixtures]
@@ -231,8 +230,8 @@ RSpec.describe "LML bundle import/export" do
         result["generated_model_names"] = reexported.models.values.map { |d| d["model"] }.sort
         result["generated_documents_renamed_equal"] =
           reexported.models.transform_keys { |k| k.delete_prefix("Imported::") }
-            .transform_values { |d| JSON.parse(JSON.generate(d).gsub("Imported::", "")) } ==
-          bundle.models.transform_values { |d| JSON.parse(JSON.generate(d)) }
+            .transform_values { |d| ::Yeptris::JSON.load(::Yeptris::JSON.dump(d).gsub("Imported::", "")) } ==
+          bundle.models.transform_values { |d| ::Yeptris::JSON.load(::Yeptris::JSON.dump(d)) }
 
         doc = classes.fetch("LmlMappingFixtures::Doc@default")
         result["doc"] = %w[xml json yaml].to_h do |format|
@@ -243,7 +242,7 @@ RSpec.describe "LML bundle import/export" do
         kennel = classes.fetch("LmlImportFixtures::Kennel@default").from_json(payload.fetch("kennel"))
         result["kennel"] = kennel.to_json
         result["kennel_classes"] = kennel.animals.map(&:class).map(&:name)
-        puts JSON.generate(result)
+        puts ::Yeptris::JSON.dump(result)
       RUBY
     end
 
@@ -252,12 +251,16 @@ RSpec.describe "LML bundle import/export" do
     def run_child(payload)
       Dir.mktmpdir("lml-child") do |dir|
         path = File.join(dir, "payload.json")
-        File.write(path, JSON.generate(payload))
-        out, err, status = Open3.capture3(RbConfig.ruby, "-I#{File.join(repo_root, 'lib')}", "-e", child_script, path,
-                                          chdir: repo_root)
+        File.write(path, Yeptris::JSON.dump(payload))
+        out, err, status = Open3.capture3(
+          RbConfig.ruby,
+          "-I#{File.join(repo_root, 'lib')}",
+          "-I#{File.join(repo_root, 'spec', 'support')}",
+          "-e", child_script, path, chdir: repo_root
+        )
         raise "child failed (#{status.exitstatus}): #{err}" unless status.success?
 
-        JSON.parse(out.lines.last)
+        Yeptris::JSON.load(out.lines.last)
       end
     end
 
@@ -283,7 +286,7 @@ RSpec.describe "LML bundle import/export" do
       expect(result["generated_model_names"]).to all(start_with("Imported::"))
       expect(result["doc"]).to eq(payload["oracle"])
       expect(result["para"]).to eq(LmlOrderFixtures::Para.from_xml(para_xml).to_xml)
-      expect(result["kennel"]).to eq(JSON.generate(JSON.parse(kennel_json)))
+      expect(result["kennel"]).to eq(Yeptris::JSON.dump(Yeptris::JSON.load(kennel_json)))
       expect(result["kennel_classes"]).to eq(%w[Imported::LmlImportFixtures::Dog Imported::LmlImportFixtures::Animal])
     end
   end

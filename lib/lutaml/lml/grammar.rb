@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 require "parsanol"
 # parsanol/parg does not require the parsanol core itself; both are
 # needed before the compiler builds atoms.
@@ -26,7 +25,7 @@ module Lutaml
       # prologues against it.
       def self.version
         @version ||= begin
-          envelope = JSON.parse(File.read(ARTIFACT_PATH, encoding: "UTF-8"))
+          envelope = json_adapter.parse(File.read(ARTIFACT_PATH, encoding: "UTF-8"))
           envelope["version"].to_s
         rescue StandardError
           File.read(GRAMMAR_PATH, encoding: "UTF-8")[/grammar \w+ version "([^"]+)"/, 1] || "0.0.0"
@@ -43,10 +42,14 @@ module Lutaml
       def self.load_artifact
         return unless File.exist?(ARTIFACT_PATH)
 
-        envelope = JSON.parse(File.read(ARTIFACT_PATH, encoding: "UTF-8"))
+        envelope = json_adapter.parse(File.read(ARTIFACT_PATH, encoding: "UTF-8"))
         return unless envelope["source"] == File.read(GRAMMAR_PATH, encoding: "UTF-8")
 
         Parsanol::PARG::Artifact.new(envelope, ARTIFACT_PATH, File.dirname(ARTIFACT_PATH))
+      end
+
+      def self.json_adapter
+        Lutaml::Model::Config.adapter_for(:json)
       end
 
       def self.compile_artifact

@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "json"
 require "yaml"
 require "lutaml/model/lml/mapping_compiler"
 require "lutaml/model/lml/ordered_content"

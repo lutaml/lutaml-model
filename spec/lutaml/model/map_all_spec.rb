@@ -110,7 +110,7 @@ module MapAllSpec
 
       it "captures all JSON content" do
         doc = Document.from_json(json_content)
-        parsed = JSON.parse(doc.content)
+        parsed = ::Yeptris::JSON.load(doc.content)
         expect(parsed["sections"].first["title"]).to eq("Introduction")
         expect(parsed["metadata"]["author"]).to eq("John Doe")
       end
@@ -118,7 +118,7 @@ module MapAllSpec
       it "preserves JSON content through round trip" do
         doc = Document.from_json(json_content)
         regenerated = doc.to_json
-        expect(JSON.parse(regenerated)).to eq(JSON.parse(json_content))
+        expect(::Yeptris::JSON.load(regenerated)).to eq(::Yeptris::JSON.load(json_content))
       end
     end
 

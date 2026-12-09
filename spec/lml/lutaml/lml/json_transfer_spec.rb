@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "json"
 require_relative "../../support/lml_property_support"
 
 # JSON transfer of LML documents (lutaml-lml#100, slice 1): document, class,
@@ -76,7 +75,7 @@ RSpec.describe "LML JSON transfer" do
       LML
     end
     let(:document) { parse(source) }
-    let(:json) { JSON.parse(document.to_json) }
+    let(:json) { Yeptris::JSON.load(document.to_json) }
 
     it "renders every node kind as JSON keys" do
       names = json.values_at("classes", "enums", "packages").flatten.map { |n| n["name"] }

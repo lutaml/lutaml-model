@@ -1,30 +1,20 @@
 # frozen_string_literal: true
 
-require "json"
 require_relative "../json/generator_options"
 
 module Lutaml
   module JsonLd
     class Adapter < Lutaml::KeyValue::Document
+      # The JSON work routes through the configured :json adapter, so
+      # the JSON-LD lane rides the same engine choice as the JSON lane
+      # (a JSON::State argument keeps the outer generator's splice
+      # protocol on the standard lane).
       def self.parse(jsonld_string, _options = {})
-        JSON.parse(jsonld_string)
+        Lutaml::Model::Config.adapter_for(:json).parse(jsonld_string)
       end
 
       def to_jsonld(*args)
-        data = @attributes
-
-        unless Lutaml::Json::GeneratorOptions.lutaml_options?(args.first)
-          return JSON.generate(data, args.first)
-        end
-
-        options = args.first || {}
-        generator_options = Lutaml::Json::GeneratorOptions.filter(options)
-
-        if options[:pretty]
-          JSON.pretty_generate(data, generator_options)
-        else
-          JSON.generate(data, generator_options)
-        end
+        Lutaml::Model::Config.adapter_for(:json).new(@attributes).to_json(*args)
       end
     end
   end

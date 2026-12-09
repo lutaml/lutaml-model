@@ -7,9 +7,9 @@ require "tmpdir"
 
 RSpec.describe LmlMml do
   let(:directory) { LmlCorpus.materialize!(described_class::PACKAGE) }
-  let(:manifest) { JSON.parse(File.read(File.join(directory, "manifest.json"))) }
-  let(:oracles) { JSON.parse(File.read(File.join(directory, "oracle.json"))).fetch("cases") }
-  let(:inventory) { JSON.parse(File.read(File.join(directory, "inventory.json"))) }
+  let(:manifest) { Yeptris::JSON.load(File.read(File.join(directory, "manifest.json"))) }
+  let(:oracles) { Yeptris::JSON.load(File.read(File.join(directory, "oracle.json"))).fetch("cases") }
+  let(:inventory) { Yeptris::JSON.load(File.read(File.join(directory, "inventory.json"))) }
   let(:temporary) { Dir.mktmpdir("lml-mml") }
 
   let(:payloads) { described_class.files }

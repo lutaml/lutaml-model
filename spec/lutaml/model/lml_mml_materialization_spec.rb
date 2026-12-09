@@ -2,7 +2,6 @@
 
 require "spec_helper"
 require_relative "../../support/lml_corpus"
-require "json"
 require "open3"
 require "tmpdir"
 require "fileutils"
@@ -10,8 +9,8 @@ require "fileutils"
 RSpec.describe "Fresh-process real MML materialization" do
   let(:package) { LmlCorpus.materialize!(File.expand_path("../../fixtures/lml_mml", __dir__)) }
   let(:runner) { File.expand_path("../../fixtures/lml_mml_materialization/replay.rb", __dir__) }
-  let(:manifest) { JSON.parse(File.read(File.join(package, "manifest.json"))) }
-  let(:oracles) { JSON.parse(File.read(File.join(package, "oracle.json"))).fetch("cases") }
+  let(:manifest) { Yeptris::JSON.load(File.read(File.join(package, "manifest.json"))) }
+  let(:oracles) { Yeptris::JSON.load(File.read(File.join(package, "oracle.json"))).fetch("cases") }
   let(:temporary) { Dir.mktmpdir("lml-mml-materialization") }
 
   after { FileUtils.remove_entry(temporary) }
@@ -20,7 +19,7 @@ RSpec.describe "Fresh-process real MML materialization" do
     result_path = File.join(temporary, "result.json")
     _stdout, stderr, status = Open3.capture3(RbConfig.ruby, "-Ilib", runner, package, result_path)
     expect(status.success?).to be(true), stderr
-    JSON.parse(File.read(result_path))
+    Yeptris::JSON.load(File.read(result_path))
   end
 
   it "reconstructs every exported mml graph in a fresh process without the source constants" do

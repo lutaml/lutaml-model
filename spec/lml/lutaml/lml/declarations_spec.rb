@@ -32,7 +32,7 @@ RSpec.describe "LML declarations (isa, defaults, derive, payloads, string_format
     # artifact alive for the suite's duration.
     dir = Dir.mktmpdir("code-artifact")
     path = File.join(dir, "code.artifact.json")
-    File.write(path, JSON.generate(envelope.respond_to?(:to_h) ? envelope.to_h : envelope))
+    File.write(path, Yeptris::JSON.dump(envelope.respond_to?(:to_h) ? envelope.to_h : envelope))
     path
   end
 
@@ -267,7 +267,7 @@ RSpec.describe "LML declarations (isa, defaults, derive, payloads, string_format
   describe "enum from_table (L7a, artifact-table reference)" do
     it "bakes artifact table rows as members at compile time" do
       artifact_path = write_grammar_artifact
-      envelope = JSON.parse(File.read(artifact_path))
+      envelope = Yeptris::JSON.load(File.read(artifact_path))
       envelope["tables"] = {
         "stages" => {
           "file" => "stages.yaml",
@@ -278,7 +278,7 @@ RSpec.describe "LML declarations (isa, defaults, derive, payloads, string_format
           ],
         },
       }
-      File.write(artifact_path, JSON.generate(envelope))
+      File.write(artifact_path, Yeptris::JSON.dump(envelope))
 
       compiler = Lutaml::Lml::ModelCompiler.new(
         artifact_paths: { "code_fmt" => artifact_path },
@@ -308,11 +308,11 @@ RSpec.describe "LML declarations (isa, defaults, derive, payloads, string_format
 
     it "rejects unknown table fields" do
       artifact_path = write_grammar_artifact
-      envelope = JSON.parse(File.read(artifact_path))
+      envelope = Yeptris::JSON.load(File.read(artifact_path))
       envelope["tables"] = {
         "stages" => { "file" => "stages.yaml", "rows" => [{ "name" => "draft10", "oops" => "x" }] },
       }
-      File.write(artifact_path, JSON.generate(envelope))
+      File.write(artifact_path, Yeptris::JSON.dump(envelope))
 
       compiler = Lutaml::Lml::ModelCompiler.new(
         artifact_paths: { "code_fmt" => artifact_path },

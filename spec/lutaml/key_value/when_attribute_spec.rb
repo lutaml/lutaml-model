@@ -108,7 +108,7 @@ RSpec.describe "when_attribute for key-value formats" do
     req = KvWhenRequirement.from_json(payload.to_json)
     out = req.to_json
 
-    items = JSON.parse(out)["component"]
+    items = Yeptris::JSON.load(out)["component"]
     expect(items).to eq([
                           { "type" => "guidance", "text" => "g1" },
                           { "type" => "guidance", "text" => "g2" },
@@ -143,7 +143,7 @@ RSpec.describe "when_attribute for key-value formats" do
     out = holder.from_hash(
       "component" => [{ "type" => "guidance", "text" => "g" }],
     ).to_json
-    expect(JSON.parse(out)["component"]).to eq(
+    expect(Yeptris::JSON.load(out)["component"]).to eq(
       [{ "type" => "guidance", "text" => "g" }],
     )
   end
@@ -188,7 +188,7 @@ RSpec.describe "when_attribute for key-value formats" do
           { "text" => "a" },
         ],
       )
-      items = JSON.parse(doc.to_json)["item"]
+      items = Yeptris::JSON.load(doc.to_json)["item"]
 
       expect(items).to eq([
                             { "kind" => "special", "text" => "b" },
@@ -310,11 +310,11 @@ RSpec.describe "when_attribute for key-value formats" do
 
       expect(req.guidance.map(&:text)).to eq(%w[g1 g2])
       expect(req.purpose.map(&:text)).to eq(["p1"])
-      expect(JSON.parse(req.to_json)["component"]).to eq([
-                                                           { "type" => "guidance", "text" => "g1" },
-                                                           { "type" => "guidance", "text" => "g2" },
-                                                           { "type" => "purpose", "text" => "p1" },
-                                                         ])
+      expect(Yeptris::JSON.load(req.to_json)["component"]).to eq([
+                                                                   { "type" => "guidance", "text" => "g1" },
+                                                                   { "type" => "guidance", "text" => "g2" },
+                                                                   { "type" => "purpose", "text" => "p1" },
+                                                                 ])
 
       rules = grouped.mappings_for(:json).mappings.select { |r| r.name == "component" }
       expect(rules.map(&:when_attribute)).to eq(

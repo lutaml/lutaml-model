@@ -341,7 +341,7 @@ RSpec.describe "Union-typed attributes (issue #190)" do
 
     it "does NOT double-encode a plain-Ruby scalar member" do
       built = UnionAttributeSpec::Ceramic.new(firing_temperature: "Very Hot")
-      expect(JSON.parse(built.to_json)["firing_temperature"]).to eq("Very Hot")
+      expect(Yeptris::JSON.load(built.to_json)["firing_temperature"]).to eq("Very Hot")
     end
 
     it "does not raise serializing a plain-Ruby scalar to TOML" do
@@ -545,11 +545,11 @@ RSpec.describe "Union-typed attributes (issue #190)" do
     end
 
     it "includes $defs entries for a union's model members (no dangling $ref)" do
-      schema = JSON.parse(
+      schema = Yeptris::JSON.load(
         Lutaml::Model::Schema::JsonSchema.generate(UnionAttributeSpec::Ceramic),
       )
       defs = schema["$defs"] || schema["definitions"] || {}
-      refs = JSON.generate(schema)
+      refs = Yeptris::JSON.dump(schema)
         .scan(%r{#/(?:\$defs|definitions)/([^"]+)}).flatten
       expect(refs).not_to be_empty
       expect(refs - defs.keys).to be_empty
@@ -577,7 +577,7 @@ RSpec.describe "Union-typed attributes (issue #190)" do
       expect(types).to include("string")
       json = UnionAttributeSpec::DecimalReading.new(value: BigDecimal("1.5"))
         .to_json
-      expect(JSON.parse(json)["value"]).to be_a(String)
+      expect(Yeptris::JSON.load(json)["value"]).to be_a(String)
     end
   end
 

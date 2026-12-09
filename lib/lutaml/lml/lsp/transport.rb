@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
-
 module Lutaml
   module Lml
     module Lsp
@@ -22,11 +20,11 @@ module Lutaml
           return nil unless length
 
           body = @input.read(length.to_i)
-          body.nil? || body.empty? ? nil : JSON.parse(body)
+          body.nil? || body.empty? ? nil : Lutaml::Model::Config.adapter_for(:json).parse(body)
         end
 
         def write_message(payload)
-          body = JSON.generate(payload)
+          body = Lutaml::Model::Config.adapter_for(:json).generate(payload)
           @output.write("Content-Length: #{body.bytesize}\r\n\r\n#{body}")
           @output.flush
         end

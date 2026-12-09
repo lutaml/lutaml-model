@@ -26,7 +26,7 @@ RSpec.describe Lutaml::Model::Validation::LayerResult do
   end
 
   it "serializes to JSON" do
-    parsed = JSON.parse(layer.to_json)
+    parsed = Yeptris::JSON.load(layer.to_json)
     expect(parsed["name"]).to eq("Structure")
     expect(parsed["status"]).to eq("fail")
     expect(parsed["issues"].length).to eq(2)

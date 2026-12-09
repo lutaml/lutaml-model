@@ -1,12 +1,18 @@
 # frozen_string_literal: true
 
-require "json"
-
 module Lutaml
   module Jsonl
     module Adapter
       class StandardAdapter < Document
         FORMAT_SYMBOL = :jsonl
+
+        # The per-line JSON work rides the configured :json adapter, so
+        # the JSONL lane shares the JSON lane's engine (and its
+        # JSON::ParserError error contract, which the yeptris adapter
+        # maps natively).
+        def self.json_adapter
+          Lutaml::Model::Config.adapter_for(:json)
+        end
 
         def self.parse(jsonl, _options = {})
           results = []
@@ -14,7 +20,7 @@ module Lutaml
             next if line.strip.empty?
 
             begin
-              results << JSON.parse(line)
+              results << json_adapter.parse(line)
             rescue JSON::ParserError => e
               warn "Skipping invalid line: #{e.message}"
             end
@@ -25,7 +31,7 @@ module Lutaml
 
         def to_jsonl(*_args)
           (@jsons || []).map do |json|
-            JSON.generate(json)
+            self.class.json_adapter.generate(json)
           end.join("\n")
         end
       end

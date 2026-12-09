@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 require_relative "rejected_error"
 require_relative "document_validator"
 
@@ -40,7 +39,7 @@ module Lutaml
         end
 
         def to_json(*)
-          JSON.generate(to_h)
+          Lutaml::Model::Config.adapter_for(:json).generate(to_h)
         end
 
         # Recursively key-sorted compact UTF-8 JSON (no BOM, no trailing
@@ -48,7 +47,7 @@ module Lutaml
         def canonical_json(include_provenance: true)
           hash = to_h
           hash = hash.except("provenance") unless include_provenance
-          JSON.generate(canonicalize(hash))
+          Lutaml::Model::Config.adapter_for(:json).generate(canonicalize(hash))
         end
 
         # Semantic identity: provenance is excluded.
@@ -61,7 +60,8 @@ module Lutaml
         def model_checksum(id)
           model = models.fetch(id.to_s)
           require "digest"
-          "sha256:#{Digest::SHA256.hexdigest(JSON.generate(canonicalize(model)))}"
+          rendered = Lutaml::Model::Config.adapter_for(:json).generate(canonicalize(model))
+          "sha256:#{Digest::SHA256.hexdigest(rendered)}"
         end
 
         def ==(other)

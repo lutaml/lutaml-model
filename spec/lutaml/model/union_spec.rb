@@ -230,7 +230,7 @@ RSpec.describe Lutaml::Model::Type::Union do
     end
 
     it "emits anyOf for JSON Schema (valid if at least one member matches)" do
-      schema = JSON.parse(Lutaml::Model::Schema::JsonSchema.generate(klass))
+      schema = Yeptris::JSON.load(Lutaml::Model::Schema::JsonSchema.generate(klass))
       defs = schema["$defs"] || schema["definitions"] || {}
       property = defs.dig("UnionSchemaSample", "properties", "v") ||
         schema.dig("properties", "v")

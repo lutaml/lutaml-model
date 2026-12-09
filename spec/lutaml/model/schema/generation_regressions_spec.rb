@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 require "yaml"
 
 require "spec_helper"
@@ -59,7 +58,7 @@ RSpec.describe "JSON/YAML schema generation regressions (#863, #864, #865, #866)
 
   describe "#863: recursive models" do
     it "terminates and emits one definition per class" do
-      schema = JSON.parse(Lutaml::Model::Schema.to_json(SchemaRepro::Node))
+      schema = Yeptris::JSON.load(Lutaml::Model::Schema.to_json(SchemaRepro::Node))
       expect(schema["$defs"].keys).to contain_exactly("SchemaRepro_Node")
     end
 
@@ -71,7 +70,7 @@ RSpec.describe "JSON/YAML schema generation regressions (#863, #864, #865, #866)
 
   describe "#864: nested choice blocks" do
     it "collapses the nested group into the outer at-most-one set" do
-      schema = JSON.parse(Lutaml::Model::Schema.to_json(SchemaRepro::Outer))
+      schema = Yeptris::JSON.load(Lutaml::Model::Schema.to_json(SchemaRepro::Outer))
       one_of = schema["$defs"]["SchemaRepro_Outer"]["oneOf"]
       requireds = one_of.map { |b| b["allOf"].to_a.filter_map { |s| s["required"]&.first } }
       expect(requireds).to contain_exactly([], %w[from], %w[to], %w[at])
@@ -80,7 +79,7 @@ RSpec.describe "JSON/YAML schema generation regressions (#863, #864, #865, #866)
 
   describe "#865: independent choices combine conjunctively" do
     it "renders an allOf of oneOf at-most-one groups" do
-      schema = JSON.parse(Lutaml::Model::Schema.to_json(SchemaRepro::Relation))
+      schema = Yeptris::JSON.load(Lutaml::Model::Schema.to_json(SchemaRepro::Relation))
       all_of = schema["$defs"]["SchemaRepro_Relation"]["allOf"]
       expect(all_of.length).to eq(2)
       all_of.each do |group|
@@ -92,7 +91,7 @@ RSpec.describe "JSON/YAML schema generation regressions (#863, #864, #865, #866)
 
   describe "#869: the serializer's own output validates" do
     it "emits no required keys for initialize_empty choice members" do
-      schema = JSON.parse(Lutaml::Model::Schema.to_json(SchemaRepro::Relation))
+      schema = Yeptris::JSON.load(Lutaml::Model::Schema.to_json(SchemaRepro::Relation))
       definition = schema["$defs"]["SchemaRepro_Relation"]
       groups = definition["allOf"] || [definition]
       groups.each do |group|
@@ -108,7 +107,7 @@ RSpec.describe "JSON/YAML schema generation regressions (#863, #864, #865, #866)
       inst = SchemaRepro::Relation.new(type: "includes")
       doc = inst.to_hash
       expect(doc).to eq("type" => "includes")
-      schema = JSON.parse(Lutaml::Model::Schema.to_json(SchemaRepro::Relation))
+      schema = Yeptris::JSON.load(Lutaml::Model::Schema.to_json(SchemaRepro::Relation))
       definition = schema["$defs"]["SchemaRepro_Relation"]
       groups = definition["allOf"] || [definition]
       groups.each do |group|

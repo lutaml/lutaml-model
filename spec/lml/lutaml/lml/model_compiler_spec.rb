@@ -173,7 +173,7 @@ RSpec.describe Lutaml::Lml::ModelCompiler do
       file.rewind
 
       result = described_class.new(namespace: "LmlSchemaSpec").compile(file)
-      parsed = JSON.parse(Lutaml::Model::Schema.to_json(result["Widget"]))
+      parsed = Yeptris::JSON.load(Lutaml::Model::Schema.to_json(result["Widget"]))
       expect(parsed["$ref"]).to eq("#/$defs/LmlSchemaSpec_Widget")
       defs = parsed["$defs"]
       expect(defs["LmlSchemaSpec_Widget"]["properties"]["parts"]["type"]).to eq("array")

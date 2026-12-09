@@ -128,7 +128,7 @@ RSpec.describe "polymorphic name entries" do
   end
 
   it "generates the schema of the resolved subclasses" do
-    schema = JSON.parse(Lutaml::Model::Schema::JsonSchema.generate(PolyName::Doc))
+    schema = Yeptris::JSON.load(Lutaml::Model::Schema::JsonSchema.generate(PolyName::Doc))
 
     refs = schema.dig("$defs", "PolyName_Doc", "properties", "source", "oneOf")
       .map { |ref| ref["$ref"] }

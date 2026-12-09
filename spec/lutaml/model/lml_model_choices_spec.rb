@@ -7,7 +7,7 @@ RSpec.describe Lutaml::Model::Lml do
   let(:fixtures) { LmlModelChoicesFixtures }
 
   def copy(tree)
-    JSON.parse(JSON.generate(tree))
+    Yeptris::JSON.load(Yeptris::JSON.dump(tree))
   end
 
   LmlModelChoicesFixtures::CASES.each do |name, cases|
@@ -22,12 +22,12 @@ RSpec.describe Lutaml::Model::Lml do
         expect(actual.validate.map(&:class)).to eq(expected)
         expect(actual.to_json).to eq(original.to_json)
         source_read = begin
-          source.from_json(JSON.generate(input)).validate.map(&:class)
+          source.from_json(Yeptris::JSON.dump(input)).validate.map(&:class)
         rescue Lutaml::Model::CollectionCountOutOfRangeError => e
           e.class
         end
         imported_read = begin
-          imported.from_json(JSON.generate(input)).validate.map(&:class)
+          imported.from_json(Yeptris::JSON.dump(input)).validate.map(&:class)
         rescue Lutaml::Model::CollectionCountOutOfRangeError => e
           e.class
         end

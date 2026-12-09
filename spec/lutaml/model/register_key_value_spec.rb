@@ -166,7 +166,7 @@ RSpec.describe "RegisterKeyValueSpec" do
 
     it "serializes model objects back to JSON" do
       json_output = person.to_json
-      parsed_json = JSON.parse(json_output)
+      parsed_json = Yeptris::JSON.load(json_output)
 
       expect(parsed_json["name"]).to eq("John Doe")
       expect(parsed_json["age"]).to eq(30)
@@ -236,7 +236,7 @@ RSpec.describe "RegisterKeyValueSpec" do
 
         # Ensure serialization includes the new field
         json_output = enhanced_person.to_json
-        parsed_json = JSON.parse(json_output)
+        parsed_json = Yeptris::JSON.load(json_output)
         expect(parsed_json["contactInfo"]["isPrimary"]).to be(true)
       end
     end

@@ -27,7 +27,7 @@ RSpec.describe "LML input hardening (RB-INPUT)" do
 
   describe "M1: JSON comments" do
     it "refuses a // comment" do
-      text = "{ // note\n#{JSON.generate(bundle_hash).delete_prefix('{')}"
+      text = "{ // note\n#{Yeptris::JSON.dump(bundle_hash).delete_prefix('{')}"
       error = refusal { lml::Importer.bundle(text) }
       expect([error&.reason]).to eq([:invalid_document])
     end
@@ -39,8 +39,8 @@ RSpec.describe "LML input hardening (RB-INPUT)" do
     end
 
     it "still accepts a slash inside a string" do
-      text = JSON.generate(bundle_hash(attributes: [{ "name" => "a", "type" => { "kind" => "builtin", "name" => "string" },
-                                                      "default" => { "present" => true, "value" => "a//b/*c*/" } }]))
+      text = Yeptris::JSON.dump(bundle_hash(attributes: [{ "name" => "a", "type" => { "kind" => "builtin", "name" => "string" },
+                                                           "default" => { "present" => true, "value" => "a//b/*c*/" } }]))
       expect(lml::Importer.bundle(text).roots).to eq(["Hard::Node@default"])
     end
   end

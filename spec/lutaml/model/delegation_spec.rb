@@ -228,7 +228,7 @@ RSpec.describe Delegation do
 
     generated_json = delegation.to_json(only: %i[type color])
 
-    expect(JSON.parse(generated_json)).to eq(JSON.parse(expected_json))
+    expect(Yeptris::JSON.load(generated_json)).to eq(Yeptris::JSON.load(expected_json))
   end
 
   it "serializes to JSON with pretty formatting" do

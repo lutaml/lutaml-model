@@ -33,8 +33,11 @@ module ValueTransformationComprehensive
       nil
     end
 
+    # The json-gem contract: to_json returns JSON TEXT — the quoted
+    # spelling of the formatted date (a bare return would splice as a
+    # JSON number; lutaml-model#1394).
     def to_json(*_args)
-      value&.strftime("%d%m%Y")
+      ::Yeptris::JSON.dump(value&.strftime("%d%m%Y"))
     end
 
     # YAML uses ISO8601 (standard format)
@@ -109,8 +112,10 @@ module ValueTransformationComprehensive
       nil
     end
 
+    # The json-gem contract: to_json returns JSON TEXT (see
+    # FlexibleDateFormat#to_json).
     def to_json(*_args)
-      to_xml # Same 8-digit format
+      ::Yeptris::JSON.dump(to_xml) # Same 8-digit format
     end
 
     # Also support YAML and other formats
@@ -226,7 +231,7 @@ RSpec.describe "ValueTransformationComprehensive" do
     describe "JSON serialization (DDMMYYYY format)" do
       it "serializes date to DDMMYYYY format" do
         json = event.to_json
-        parsed_json = JSON.parse(json)
+        parsed_json = Yeptris::JSON.load(json)
 
         expect(parsed_json["eventDate"]).to eq("25122024")
         expect(parsed_json["name"]).to eq("Christmas")
@@ -282,7 +287,7 @@ RSpec.describe "ValueTransformationComprehensive" do
         xml = event.to_xml
         from_xml = ValueTransformationComprehensive::Event.from_xml(xml)
         json = from_xml.to_json
-        parsed_json = JSON.parse(json)
+        parsed_json = Yeptris::JSON.load(json)
 
         expect(parsed_json["eventDate"]).to eq("25122024")
       end
@@ -338,7 +343,7 @@ RSpec.describe "ValueTransformationComprehensive" do
         expect(xml).to include("<eventDate>20240229</eventDate>")
 
         # JSON: DDMMYYYY
-        json_parsed = JSON.parse(event_leap.to_json)
+        json_parsed = Yeptris::JSON.load(event_leap.to_json)
         expect(json_parsed["eventDate"]).to eq("29022024")
 
         # Round-trip
@@ -358,7 +363,7 @@ RSpec.describe "ValueTransformationComprehensive" do
 
         expect(xml).to include("<eventDate>20240101</eventDate>")
 
-        json_parsed = JSON.parse(json)
+        json_parsed = Yeptris::JSON.load(json)
         expect(json_parsed["eventDate"]).to eq("01012024")
       end
     end
@@ -398,7 +403,7 @@ RSpec.describe "ValueTransformationComprehensive" do
 
     describe "JSON serialization (Week YYYYWW0D format)" do
       it "serializes to ISO week format" do
-        json_parsed = JSON.parse(schedule.to_json)
+        json_parsed = Yeptris::JSON.load(schedule.to_json)
 
         expect(json_parsed["weekDate"]).to eq("20245203")
         expect(json_parsed["activity"]).to eq("Team Meeting")
@@ -468,7 +473,7 @@ RSpec.describe "ValueTransformationComprehensive" do
 
         # Serialize to week format
         json = from_xml.to_json
-        json_parsed = JSON.parse(json)
+        json_parsed = Yeptris::JSON.load(json)
         expect(json_parsed["weekDate"]).to eq("20245203")
       end
 
@@ -478,7 +483,7 @@ RSpec.describe "ValueTransformationComprehensive" do
 
         # Both use week format for output
         expect(xml).to include("<date>20245203</date>")
-        expect(JSON.parse(json)["weekDate"]).to eq("20245203")
+        expect(Yeptris::JSON.load(json)["weekDate"]).to eq("20245203")
       end
 
       it "parses calendar dates from XML correctly" do
@@ -542,7 +547,7 @@ RSpec.describe "ValueTransformationComprehensive" do
       xml = event_custom.to_xml
       expect(xml).to include("<eventDate>20241225</eventDate>") # YYYYMMDD format
 
-      json_parsed = JSON.parse(event_custom.to_json)
+      json_parsed = Yeptris::JSON.load(event_custom.to_json)
       expect(json_parsed["eventDate"]).to eq("25122024") # DDMMYYYY format
 
       # The key insight: A single Custom Value Type class can handle
@@ -560,7 +565,7 @@ RSpec.describe "ValueTransformationComprehensive" do
       )
 
       xml_custom = event.to_xml
-      json_custom = JSON.parse(event.to_json)
+      json_custom = Yeptris::JSON.load(event.to_json)
 
       # Custom type allows different formats per serialization format
       expect(xml_custom).to include("<eventDate>20241225</eventDate>") # YYYYMMDD
@@ -592,7 +597,7 @@ RSpec.describe "ValueTransformationComprehensive" do
       json = event.to_json
 
       expect(xml).to include("<eventDate>20241225</eventDate>") # YYYYMMDD
-      expect(JSON.parse(json)["eventDate"]).to eq("25122024") # DDMMYYYY
+      expect(Yeptris::JSON.load(json)["eventDate"]).to eq("25122024") # DDMMYYYY
 
       # Bidirectional transformation maintains data integrity
       from_xml = ValueTransformationComprehensive::Event.from_xml(xml)

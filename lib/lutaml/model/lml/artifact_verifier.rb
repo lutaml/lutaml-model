@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 # digest and pathname are required lazily: Opal boots this file and ships
 # neither.
 
@@ -56,7 +55,8 @@ module Lutaml
 
         def self.checksum(value)
           require "digest"
-          "sha256:#{Digest::SHA256.hexdigest(JSON.generate(canonical(value)))}"
+          rendered = Lutaml::Model::Config.adapter_for(:json).generate(canonical(value))
+          "sha256:#{Digest::SHA256.hexdigest(rendered)}"
         end
 
         def self.canonical(value, depth = 0)

@@ -94,7 +94,7 @@ RSpec.describe Lutaml::Model::Type::Reference do
       book.co_authors = ["author-1", "author-2"]
 
       json_data = book.to_json
-      parsed = JSON.parse(json_data)
+      parsed = Yeptris::JSON.load(json_data)
       expect(parsed["author_ref"]).to eq("author-1")
       expect(parsed["co_authors"]).to eq(["author-1", "author-2"])
 
@@ -339,7 +339,7 @@ RSpec.describe Lutaml::Model::Type::Reference do
 
     it "to_json serializes references as keys" do
       json_output = book.to_json
-      parsed = JSON.parse(json_output)
+      parsed = Yeptris::JSON.load(json_output)
 
       expect(parsed["author_ref"]).to eq("author-1")
       expect(parsed["co_authors"]).to eq(["author-1", "author-2"])

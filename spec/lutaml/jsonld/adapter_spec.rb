@@ -14,7 +14,7 @@ RSpec.describe Lutaml::JsonLd::Adapter do
 
   describe ".parse" do
     it "parses valid JSON-LD string to hash" do
-      json = JSON.generate(jsonld_hash)
+      json = Yeptris::JSON.dump(jsonld_hash)
       result = described_class.parse(json)
       expect(result).to eq(jsonld_hash.transform_keys(&:to_s))
     end
@@ -24,7 +24,7 @@ RSpec.describe Lutaml::JsonLd::Adapter do
     it "generates JSON-LD string from hash" do
       adapter = described_class.new(jsonld_hash)
       result = adapter.to_jsonld
-      parsed = JSON.parse(result)
+      parsed = Yeptris::JSON.load(result)
       expect(parsed["@context"]).to eq({ "name" => "http://example.org/name" })
     end
 
@@ -36,11 +36,11 @@ RSpec.describe Lutaml::JsonLd::Adapter do
   end
 
   it "round-trips parse → generate" do
-    json = JSON.generate(jsonld_hash)
+    json = Yeptris::JSON.dump(jsonld_hash)
     parsed = described_class.parse(json)
     adapter = described_class.new(parsed)
     result = adapter.to_jsonld
-    round_tripped = JSON.parse(result)
+    round_tripped = Yeptris::JSON.load(result)
     expect(round_tripped).to eq(jsonld_hash.transform_keys(&:to_s))
   end
 

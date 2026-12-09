@@ -12,7 +12,7 @@ RSpec.describe "JsonAdapter" do
 
     let(:expected_json) do
       if adapter_class == Lutaml::KeyValue::Adapter::Json::StandardAdapter
-        JSON.generate(attributes)
+        Yeptris::JSON.dump(attributes)
       elsif adapter_class == Lutaml::KeyValue::Adapter::Json::MultiJsonAdapter
         MultiJson.dump(attributes)
       elsif adapter_class == Lutaml::KeyValue::Adapter::Json::OjAdapter

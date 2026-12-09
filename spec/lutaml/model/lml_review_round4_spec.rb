@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 require "open3"
 require "tmpdir"
 require "digest"
@@ -61,7 +60,7 @@ RSpec.describe "LML review round-3 probe fixes (importer, bundle, verifier)" do
 
     %w[UTF-16LE UTF-16BE UTF-32LE].each do |encoding|
       it "refuses #{encoding} text with a RejectedError" do
-        text = JSON.generate(bundle_hash).encode(encoding)
+        text = Yeptris::JSON.dump(bundle_hash).encode(encoding)
 
         expect(rejection { lml::Importer.import(text) }.reason).to eq(:invalid_document)
       end
@@ -86,8 +85,8 @@ RSpec.describe "LML review round-3 probe fixes (importer, bundle, verifier)" do
 
   describe "RoundTrip.verify_materialization" do
     it "refuses a bundle in an unregistered register" do
-      json = JSON.generate(bundle_hash).gsub("@default", "@zz").gsub('"register":"default"', '"register":"zz"')
-      error = rejection { lml::RoundTrip.verify_materialization(JSON.parse(json)) }
+      json = Yeptris::JSON.dump(bundle_hash).gsub("@default", "@zz").gsub('"register":"default"', '"register":"zz"')
+      error = rejection { lml::RoundTrip.verify_materialization(Yeptris::JSON.load(json)) }
 
       expect(error).to be_a(lml::RejectedError)
       expect(error.detail).to include("not registered")
@@ -102,7 +101,7 @@ RSpec.describe "LML review round-3 probe fixes (importer, bundle, verifier)" do
     it "serialises with to_json like a Document" do
       bundle = lml.export_bundle([R4Leaf])
 
-      expect(JSON.parse(bundle.to_json)).to eq(bundle.to_h)
+      expect(Yeptris::JSON.load(bundle.to_json)).to eq(bundle.to_h)
       expect(lml::Importer.import(bundle.to_json).keys).to eq(["R4Leaf@default"])
     end
 
@@ -194,7 +193,7 @@ RSpec.describe "LML review round-3 probe fixes (importer, bundle, verifier)" do
                                         "--expected-sha256", sha.call("x"), chdir: root_dir)
 
       expect([status.exitstatus, out]).to eq([1, ""])
-      expect(JSON.parse(err)).to include("verified" => false)
+      expect(Yeptris::JSON.load(err)).to include("verified" => false)
     end
   end
 end

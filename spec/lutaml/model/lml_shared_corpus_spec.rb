@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
@@ -30,7 +29,7 @@ RSpec.describe "LML shared conformance corpora" do
   end
 
   describe "float_vectors.json" do
-    let(:vectors) { JSON.parse(File.read(File.join(fixtures, "float_vectors.json"))) }
+    let(:vectors) { Yeptris::JSON.load(File.read(File.join(fixtures, "float_vectors.json"))) }
 
     it "is byte-identical to a fresh regeneration" do
       Dir.mktmpdir do |dir|
@@ -123,7 +122,7 @@ RSpec.describe "LML shared conformance corpora" do
     end
 
     it "pins one accept and one refuse vector per builtin type in the corpus" do
-      names = JSON.parse(File.read(File.join(fixtures, "r2_refusals.json"))).map { |c| c["name"] }
+      names = Yeptris::JSON.load(File.read(File.join(fixtures, "r2_refusals.json"))).map { |c| c["name"] }
       lml::DocumentValidator::BUILTIN_TYPES.each do |type|
         expect(names).to include("typed_default_ok_#{type}", "typed_default_refused_#{type}")
       end
