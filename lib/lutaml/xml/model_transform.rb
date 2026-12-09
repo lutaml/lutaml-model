@@ -1219,25 +1219,20 @@ _effective_register)
           guard = "@#{rule.to}.equal?(Lutaml::Model::UninitializedClass.instance)"
           absent_guard = "!defined?(@#{rule.to}) || #{guard}"
 
-          if record.attr.cast_value(nil, register_id).nil?
-            # The nil is a written state (the getter answers nil, the
-            # walk-side marker restore stays off it), so an unwritten
-            # sparse ivar takes the write too (#1358).
-            "@#{rule.to} = nil if (!defined?(@#{rule.to}) || #{guard}) " \
-              "unless visit.include?(#{index})"
-          else
-            # A type whose cast of nil is something else (an absent OnOff
-            # flag is false) takes the absent pass the plan lane and
-            # from_hash apply: the default through the setter, nil when
-            # none, marked using-default (lutaml-model#1357).
-            "unless visit.include?(#{index})\n  " \
-              "if #{absent_guard}\n    " \
-              "seed_absent_attribute(:#{rule.to}, " \
-              "self.class.attributes(#{register_id.inspect})[:#{rule.to}], " \
-              "#{register_id.inspect}, :#{rule.to}=, :__lutaml_raw_#{rule.to})\n  " \
-              "end\n" \
-              "end"
-          end
+          # Every unvisited scalar key ends through the shared absent
+          # pass (lutaml-model#1395): a plain no-default scalar marks
+          # using-default and leaves the constructor-seeded state
+          # untouched, exactly as the plan lane does; a type whose
+          # absent cast is something else (an absent OnOff flag is
+          # false) takes the cast through the setter — the same contract
+          # the per-rule replay applies.
+          "unless visit.include?(#{index})\n  " \
+            "if #{absent_guard}\n    " \
+            "seed_absent_attribute(:#{rule.to}, " \
+            "self.class.attributes(#{register_id.inspect})[:#{rule.to}], " \
+            "#{register_id.inspect}, :#{rule.to}=, :__lutaml_raw_#{rule.to})\n  " \
+            "end\n" \
+            "end"
         end
         model_class.class_eval(<<~RUBY, __FILE__, __LINE__ + 1) # rubocop:disable Style/DocumentDynamicEvalDefinition
           # frozen_string_literal: true
@@ -2197,16 +2192,21 @@ effective_register = lutaml_register)
         return true unless raw_initialized?(record, instance)
 
         defaults_used << rule_to
-        if record.nil_casts
+        # Scalars end through the shared absent pass unconditionally
+        # (lutaml-model#1395): seed_absent_attribute carries the plan
+        # lane's contract — cast the default through the setter when one
+        # exists, otherwise mark using-default and leave the
+        # constructor-seeded state untouched, so an absent plain scalar
+        # keeps the sparse seed's marker answer instead of an explicit
+        # written nil. The nil_casts split narrows to collections: an
+        # absent collection of a nil-casting type must keep its marker
+        # rather than read as the cast, which the seed's own
+        # collection guard already protects there.
+        if record.nil_casts || !record.attr.collection?
           instance.seed_absent_attribute(rule_to, record.attr, register,
                                          record.replay_setter,
                                          record.raw_reader)
         else
-          # The visit ended at nil through the default value map: the
-          # replay writes it, sparsity included (#1358). The write is
-          # what keeps the walk's nil observable a WRITTEN state — the
-          # walk-side marker restore only covers attributes no ender
-          # touched.
           instance.public_send(record.replay_writer, nil)
         end
         true
