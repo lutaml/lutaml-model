@@ -160,6 +160,7 @@ module Lutaml
         end
 
         compiled_klass = Class.new(Lutaml::Model::Serializable) do
+          desc def_obj.definition if def_obj.definition
           immediate.each do |attr_name, _raw, type, options|
             attribute attr_name, type, options
           end
@@ -204,6 +205,7 @@ module Lutaml
       def build_options(attr)
         declared = declared_attribute_options(attr)
         options = {}
+        options[:desc] = attr.definition if attr.definition
         card = attr.cardinality
         unless card
           # LML attributes without an explicit cardinality are optional (0..1)
