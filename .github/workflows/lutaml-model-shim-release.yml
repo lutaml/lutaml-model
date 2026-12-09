@@ -1,0 +1,38 @@
+name: lutaml-model shim release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The shim gem version to publish (e.g. 0.9.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - name: Assert the shim version matches the input
+        working-directory: shims/lutaml-model
+        run: |
+          declared=$(ruby -e 'spec = Gem::Specification.load("lutaml-model.gemspec"); puts spec.version')
+          if [ "$declared" != "${{ inputs.version }}" ]; then
+            echo "::error::shims/lutaml-model/lutaml-model.gemspec declares $declared, but the dispatch asked for ${{ inputs.version }}. Update the gemspec first."
+            exit 1
+          fi
+      - name: Build the shim gem
+        working-directory: shims/lutaml-model
+        run: gem build lutaml-model.gemspec
+      - name: Push to rubygems
+        working-directory: shims/lutaml-model
+        env:
+          GEM_HOST_API_KEY: "${{ secrets.RUBYGEMS_API_KEY }}"
+        run: gem push "lutaml-model-${{ inputs.version }}.gem"
