@@ -1,7 +1,7 @@
 require_relative "lib/lutaml/model/version"
 
 Gem::Specification.new do |spec|
-  spec.name = "lutaml-model"
+  spec.name = "lutaml"
   spec.version = Lutaml::Model::VERSION
   spec.authors = ["Ribose Inc."]
   spec.email = ["open.source@ribose.com"]
@@ -11,7 +11,7 @@ Gem::Specification.new do |spec|
     LutaML creating data models in Ruby
   DESCRIPTION
 
-  spec.homepage = "https://github.com/lutaml/lutaml-model"
+  spec.homepage = "https://github.com/lutaml/lutaml"
   spec.license = "BSD-2-Clause"
 
   spec.bindir = "exe"
