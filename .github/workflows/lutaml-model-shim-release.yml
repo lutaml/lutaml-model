@@ -38,10 +38,12 @@ jobs:
         working-directory: shims/lutaml-model
         run: gem build lutaml-model.gemspec
       # Publishes through RubyGems OIDC Trusted Publishing (the release
-      # environment's publisher must be configured on rubygems.org): no
-      # API key is set for this workflow, and gem push falls back to the
-      # workflow's identity token. Requires RubyGems >= 3.6.1 (setup-ruby
-      # provides it).
+      # environment's publisher must be configured on rubygems.org). The
+      # credentials action exchanges the workflow's identity token for a
+      # short-lived push key; `gem push` alone does not trigger the
+      # exchange. Same mechanism as metanorma/ci's rubygems-release.
+      - name: OIDC credentials for rubygems.org
+        uses: rubygems/configure-rubygems-credentials@v2.1.0
       - name: Push to rubygems
         working-directory: shims/lutaml-model
         run: gem push "lutaml-model-${{ inputs.version }}.gem"
