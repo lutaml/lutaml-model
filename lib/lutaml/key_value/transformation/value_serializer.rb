@@ -59,6 +59,13 @@ model_class: nil)
         def serialize_item(value, rule, options = {})
           return nil if value.nil?
           return nil if Lutaml::Model::Utils.uninitialized?(value)
+          # A stored Type::Value wrapper emits through its own to_<format>
+          # contract (lutaml-model#1386): the identity fast path below is
+          # for RAW stored values — builtin scalars — and handing the
+          # wrapper itself to the adapter splices its to_json return
+          # verbatim into the document.
+          return value.public_send(:"to_#{format}") if
+            value.is_a?(::Lutaml::Model::Type::Value)
 
           # Compiled serialize plan (TODO.perf/07): the rule-invariant
           # probes — identity-fast builtin scalars, Reference, union,
