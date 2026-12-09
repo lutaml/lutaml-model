@@ -2203,8 +2203,12 @@ effective_register = lutaml_register)
         # rather than read as the cast, which the seed's own
         # collection guard already protects there.
         if record.nil_casts || !record.attr.collection?
+          # The writer the absent pass casts the default through: a
+          # nil-casting record carries its cast setter, a plain
+          # write_nil record its replay writer (lutaml-model#1395).
           instance.seed_absent_attribute(rule_to, record.attr, register,
-                                         record.replay_setter,
+                                         record.replay_setter ||
+                                           record.replay_writer,
                                          record.raw_reader)
         else
           instance.public_send(record.replay_writer, nil)
