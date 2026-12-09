@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
-# Smoke test for the INSTALLED lutaml-model gem (parsanol-ruby
+# Smoke test for the INSTALLED lutaml gem (parsanol-ruby
 # pattern, lutaml-model#833): runs against the gem's own load paths —
 # never the repo — and exercises the boot surface a packaging
 # regression would break: every format round-trip.
 
-gem_root = Gem::Specification.find_by_name("lutaml-model").full_gem_path
-raise "installed lutaml-model not found" unless gem_root
+gem_root = Gem::Specification.find_by_name("lutaml").full_gem_path
+raise "installed lutaml gem not found" unless gem_root
 
 $LOAD_PATH.unshift(File.join(gem_root, "lib"))
 require "lutaml/model"
@@ -42,5 +42,5 @@ round_trips.each do |format, parse|
 end
 
 puts "installed-gem smoke OK (#{gem_root}, " \
-     "lutaml-model #{Lutaml::Model::VERSION}, " \
+     "lutaml #{Lutaml::Model::VERSION}, " \
      "#{round_trips.keys.join("/")})"
