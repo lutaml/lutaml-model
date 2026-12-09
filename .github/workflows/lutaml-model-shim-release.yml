@@ -21,6 +21,11 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.3"
+          # The bundled RubyGems on the ruby-3.3 image predates the
+          # OIDC-trusted-publishing support in `gem push`; the latest
+          # RubyGems performs the identity-token exchange instead of
+          # prompting for credentials.
+          rubygems: latest
       - name: Assert the shim version matches the input
         working-directory: shims/lutaml-model
         run: |
