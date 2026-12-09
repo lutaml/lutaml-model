@@ -1,4 +1,5 @@
 --format documentation
 --color
+-I lib
 --require spec_helper
 --tag ~benchmark
