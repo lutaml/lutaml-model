@@ -33,7 +33,7 @@ module Lutaml
       # through the getter where the document carries a value
       # (lutaml-model#1392). Bundles on a listed engine take the
       # interpretive walk until the engine ships the fix.
-      KNOWN_BAD_LEPTRIS_VERSIONS = ["1.9.466.0"].freeze
+      KNOWN_BAD_LEPTRIS_VERSIONS = ["1.9.466.0", "1.9.467.0"].freeze
 
       # Memoized: the compiler consults this on every cache hit (per
       # child row per node), and the comparison minted a Gem::Version
