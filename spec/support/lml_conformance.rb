@@ -176,9 +176,9 @@ module LmlConformance
       "capabilities" => %w[json xml],
       "corpora" => [{ "generation" => GENERATION, "sha256" => digest(payload.fetch("index.json")) }],
       "files" => payload.sort.map { |path, bytes| { "path" => path, "sha256" => digest(bytes) } },
-      "dependencies" => [{ "name" => "lutaml-model", "revision" => SOURCE_REVISION,
+      "dependencies" => [{ "name" => "lutaml", "revision" => SOURCE_REVISION,
                            # Pin repository source text independent of Windows CRLF checkout conversion.
-                           "sha256" => digest(File.binread(File.expand_path("../../lutaml-model.gemspec", __dir__)).gsub("\r\n", "\n")) }]
+                           "sha256" => digest(File.binread(File.expand_path("../../lutaml.gemspec", __dir__)).gsub("\r\n", "\n")) }]
     }
     payload.merge("manifest.json" => json(manifest))
   end

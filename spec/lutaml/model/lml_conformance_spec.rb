@@ -90,7 +90,7 @@ RSpec.describe LmlConformance do
   end
 
   it "pins gemspec source independently of Windows line endings" do
-    gemspec_path = File.expand_path("../../../lutaml-model.gemspec", __dir__)
+    gemspec_path = File.expand_path("../../../lutaml.gemspec", __dir__)
     source = File.binread(gemspec_path)
     crlf_source = source.gsub(/\r?\n/, "\r\n")
     allow(File).to receive(:binread).and_call_original
@@ -98,7 +98,7 @@ RSpec.describe LmlConformance do
 
     generated = described_class.files
     manifest = JSON.parse(generated.fetch("manifest.json"))
-    dependency = manifest.fetch("dependencies").find { |entry| entry.fetch("name") == "lutaml-model" }
+    dependency = manifest.fetch("dependencies").find { |entry| entry.fetch("name") == "lutaml" }
     expect(dependency.fetch("sha256")).to eq(described_class.digest(source.gsub("\r\n", "\n")))
     generated.each do |path, bytes|
       expect(bytes.b).to eq(File.binread(File.join(directory, path)))
