@@ -15,6 +15,7 @@ AllCops:
     - 'tmp/**/*'
     - '**/*.adoc'
     - '**/*.md'
+    - '**/*.sh'
     - 'niso-jats/**/*'
     - 'sts-ruby/**/*'
 
