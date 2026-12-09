@@ -76,7 +76,7 @@ jobs:
           echo "version=$(ruby -e 'print File.read(%q{lib/lutaml/model/version.rb})[/VERSION\s*=\s*"([^"]+)"/, 1]')" >> "$GITHUB_OUTPUT"
       - name: Install and smoke the released gem
         run: |
-          gem install "lutaml-model:${{ steps.version.outputs.version }}" --no-document
+          gem install "lutaml:${{ steps.version.outputs.version }}" --no-document
           # The round-trip script exercises all five formats; the TOML
           # legs require an adapter gem to be present.
           gem install tomlib toml-rb --no-document
