@@ -188,9 +188,58 @@ module Lutaml
         return unless self.class.attributes(@lutaml_register)
 
         initialize_attributes(attrs, options)
+        materialize_constructor_defaults
         define_singleton_attribute_methods
 
         register_in_reference_store
+      end
+
+      # Materialize declared defaults on the construction path (#1402).
+      # The constructor walk has already resolved, cast and written every
+      # absent defaulted attribute through its writer — the from_hash
+      # lane does exactly that for the same attributes — and the only
+      # difference left is the using-default mark the walk re-applied
+      # after the writer cleared it. Clearing the mark makes the first
+      # emission carry the default, so `to_format(from_format(
+      # to_format(x))) == to_format(x)` holds for `.new`-built models:
+      # the round-tripped document cannot introduce a key the original
+      # omitted. The materialized set mirrors the key-value lane's
+      # absent-key actions exactly: a scalar or lazily-defaulted
+      # collection attribute takes its default through the writer with
+      # the mark cleared (:set), while a nested-model attribute with an
+      # explicit default keeps the mark, as the walk's model row does
+      # (a defaulted nested model is omission state, and an untouched
+      # `.new` model stays omitted — the #1272 contract).
+      #
+      # Only the marks move; the deserialization seeds do not run this
+      # code — the sparse seed (#1358) and the walk seed (#1003) never
+      # construct through here, and a custom initialize on the
+      # deserialization path (#1059) stands down above before this runs.
+      # A value assigned after construction still goes through its
+      # writer, so its mark is false either way (#922 is untouched).
+      def materialize_constructor_defaults
+        return unless @using_default
+
+        attrs = self.class.attributes(lutaml_register)
+        @using_default.each_key do |name|
+          attr = attrs[name]
+          next if attr && nested_model_default?(attr)
+
+          @using_default[name] = false
+        end
+      end
+
+      # The nested-model shape whose explicit default stays omission
+      # state on the construction path, matching the key-value lane's
+      # model row: the attribute's (item) type is a Serialize model and
+      # the default is explicit rather than the implicit empty
+      # collection.
+      def nested_model_default?(attr)
+        return false if attr.default_kind == :none ||
+          attr.lazy_collection_default?
+
+        type = attr.type(lutaml_register)
+        type.is_a?(Class) && type.include?(Lutaml::Model::Serialize)
       end
 
       # Initialize instance state for the deserialization path.
