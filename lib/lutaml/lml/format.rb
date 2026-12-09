@@ -1,5 +1,10 @@
 # frozen_string_literal: true
 
+# The adapter files below reopen Lutaml::Lml; load the core module first so
+# requiring this file directly (without lutaml/lml) does not create an empty
+# Lutaml::Lml namespace that lacks parse_document and the Pipeline seam the
+# StandardAdapter.parse path calls.
+require "lutaml/lml"
 require "lutaml/lml/format/adapter/document"
 require "lutaml/lml/format/adapter/mapping"
 require "lutaml/lml/format/adapter/transform"

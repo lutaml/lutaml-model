@@ -103,13 +103,29 @@ module Lutaml
                 when Hash
                   format_nested_instance(item, indent + 1)
                 else
-                  "  #{quote_value(item)}"
+                  "  #{list_item_scalar(item)}"
                 end
               end
             end
 
             inner = elements.join(",\n")
             "#{prefix}#{key} = [\n#{inner}\n#{prefix}]"
+          end
+
+          # RS 3001 par. Value: the grammar's list_item accepts only a
+          # data_value — boolean, null, reference, range, number, or a
+          # quoted string. A bare word is not a data_value, so string
+          # items always emit quoted here: bare emission either
+          # silently degrades the whole list to a string (single line,
+          # through the attribute_value rest-of-line fallback) or fails
+          # the parse outright at the next line's item (multi line,
+          # issue #1401).
+          def list_item_scalar(item)
+            return number_scalar(item) if item.is_a?(Float)
+            return item.to_s if item.is_a?(Integer) || item.is_a?(TrueClass) ||
+              item.is_a?(FalseClass)
+
+            quote_always(item)
           end
 
           def format_nested(prefix, key, hash, indent)

@@ -111,13 +111,18 @@ RSpec.describe "Collection attribute mutations" do
         end
       end
 
-      it "does not serialize scalar default values" do
+      # The constructor materializes scalar defaults (#1402), so they
+      # render; the regression this pins is that their serialization is
+      # complete and stable — a sibling collection's lifecycle must not
+      # add, drop or reorder them.
+      it "serializes scalar default values stably" do
         instance = defaults_class.new
         xml = instance.to_xml
 
-        expect(xml).not_to include("<name>")
-        expect(xml).not_to include("<count>")
+        expect(xml).to include("<name>default-name</name>")
+        expect(xml).to include("<count>0</count>")
         expect(xml).to include("<with-defaults")
+        expect(instance.to_xml).to eq(xml)
       end
     end
   end

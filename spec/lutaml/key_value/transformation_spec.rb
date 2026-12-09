@@ -199,7 +199,10 @@ RSpec.describe Lutaml::KeyValue::Transformation do
       end
 
       it "omits default values when render_default: false" do
-        model = KVRenderModel.new # Uses default
+        # The option suppresses using-default state. A `.new`-built model
+        # materializes its defaults (#1402), so the parse seed — whose
+        # untouched attributes carry the marks — is the carrier here.
+        model = KVRenderModel.allocate_for_deserialization
         mapping = KVRenderModel.mappings_for(:json)
         transformation = described_class.new(KVRenderModel, mapping, :json, nil)
 

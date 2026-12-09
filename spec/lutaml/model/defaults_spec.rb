@@ -205,22 +205,26 @@ RSpec.describe DefaultsSpec::Glaze do
   describe "Default value rendering behavior" do
     context "with XML serialization" do
       context "when value is default" do
-        it "does not serialize when render_default is false" do
+        # A constructed model materializes its defaults (#1402), so a
+        # `.new`-built instance renders them like a from_hash-loaded one
+        # does; render_default continues to govern the parse's
+        # using-default state (pinned in the transformation specs).
+        it "serializes a constructed model's defaults when render_default is false" do
           glaze = DefaultsSpec::NoDefaultGlaze.new
           xml = glaze.to_xml
 
-          expect(xml).not_to include("<name>")
-          expect(xml).not_to include("<temperature>")
-          expect(xml).not_to include("<opacity>")
+          expect(xml).to include("<name>No Default Glaze</name>")
+          expect(xml).to include("<temperature>1050</temperature>")
+          expect(xml).to include("<opacity>Opaque</opacity>")
         end
 
-        it "does not serialize when render_default is not set" do
+        it "serializes a constructed model's defaults when render_default is not set" do
           glaze = DefaultsSpec::BasicGlaze.new
           xml = glaze.to_xml
 
-          expect(xml).not_to include("<name>")
-          expect(xml).not_to include("<temperature>")
-          expect(xml).not_to include("<opacity>")
+          expect(xml).to include("<name>Basic Glaze</name>")
+          expect(xml).to include("<temperature>1050</temperature>")
+          expect(xml).to include("<opacity>Opaque</opacity>")
         end
 
         it "serializes when render_default is true" do
@@ -259,22 +263,24 @@ RSpec.describe DefaultsSpec::Glaze do
 
     context "with JSON serialization" do
       context "when value is default" do
-        it "does not serialize when render_default is false" do
+        # A constructed model materializes its defaults (#1402); see the
+        # XML context note above.
+        it "serializes a constructed model's defaults when render_default is false" do
           glaze = DefaultsSpec::NoDefaultGlaze.new
           json = Yeptris::JSON.load(glaze.to_json)
 
-          expect(json).not_to have_key("name")
-          expect(json).not_to have_key("temperature")
-          expect(json).not_to have_key("opacity")
+          expect(json["name"]).to eq("No Default Glaze")
+          expect(json["temperature"]).to eq(1050)
+          expect(json["opacity"]).to eq("Opaque")
         end
 
-        it "does not serialize when render_default is not set" do
+        it "serializes a constructed model's defaults when render_default is not set" do
           glaze = DefaultsSpec::BasicGlaze.new
           json = Yeptris::JSON.load(glaze.to_json)
 
-          expect(json).not_to have_key("name")
-          expect(json).not_to have_key("temperature")
-          expect(json).not_to have_key("opacity")
+          expect(json["name"]).to eq("Basic Glaze")
+          expect(json["temperature"]).to eq(1050)
+          expect(json["opacity"]).to eq("Opaque")
         end
 
         it "serializes when render_default is true" do
