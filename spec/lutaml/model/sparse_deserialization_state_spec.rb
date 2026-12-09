@@ -236,7 +236,8 @@ RSpec.describe "sparse deserialization instance state" do
       # lane, which is the contract.
       expect(plan_model.__lutaml_raw_name)
         .to be(Lutaml::Model::UninitializedClass.instance)
-      expect(walk_model.__lutaml_raw_name).to be_nil
+      expect(walk_model.__lutaml_raw_name)
+        .to be(Lutaml::Model::UninitializedClass.instance)
       expect(plan_model.name).to be_nil
       expect(walk_model.name).to be_nil
 
