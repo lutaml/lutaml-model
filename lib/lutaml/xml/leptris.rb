@@ -18,12 +18,22 @@ module Lutaml
       # attributes batch face (PlanValue#attributes_snapshot,
       # leptris-ruby#447), and — the binding addition — the RAW op +
       # emission row identity the ordered/deferred splice rides
-      # (leptris#1941, 1.9.406). Bundles resolving an older gem keep
-      # the interpretive path — PlanCompiler.compile answers nil —
-      # the opt-out protocol; a bundle pinned below the floor (e.g.
-      # the metanorma consumer matrix at 1.9.405.0) never sees the
-      # ops lane, so it cannot splice ops the engine cannot parse.
-      MIN_LEPTRIS_VERSION = "1.9.406.0"
+      # (leptris#1941, 1.9.406), and the XSD targetNamespace
+      # qualification (leptris#2158, 1.9.443.0 — the floor sweep raised
+      # the consumer line to match the dev floor). Bundles resolving an
+      # older gem keep the interpretive path — PlanCompiler.compile
+      # answers nil — the opt-out protocol; a bundle pinned below the
+      # floor never sees the ops lane, so it cannot splice ops the
+      # engine cannot parse.
+      MIN_LEPTRIS_VERSION = "1.9.443.0"
+
+      # Engines known to break the plan lane's contracts, excluded
+      # regardless of the floor: 1.9.466.0's plan walk hydrates a
+      # reordered attribute as absent — the uninitialized marker
+      # through the getter where the document carries a value
+      # (lutaml-model#1392). Bundles on a listed engine take the
+      # interpretive walk until the engine ships the fix.
+      KNOWN_BAD_LEPTRIS_VERSIONS = ["1.9.466.0"].freeze
 
       # Memoized: the compiler consults this on every cache hit (per
       # child row per node), and the comparison minted a Gem::Version
@@ -35,7 +45,11 @@ module Lutaml
         @plan_path_compatible =
           if defined?(Gem)
             spec = Gem.loaded_specs["leptris"]
-            spec && spec.version >= Gem::Version.new(MIN_LEPTRIS_VERSION)
+            return false unless spec
+
+            version = spec.version
+            version >= Gem::Version.new(MIN_LEPTRIS_VERSION) &&
+              !KNOWN_BAD_LEPTRIS_VERSIONS.include?(version.to_s)
           else
             false
           end
