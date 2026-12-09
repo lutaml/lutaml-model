@@ -205,11 +205,16 @@ module Lutaml
         building = (Thread.current[:kv_group_plan_building] ||= {})
         return building[key] if building.key?(key)
 
+        # Shared descendants must compile only once per session, even
+        # before the outermost build can safely publish their plans.
+        session = (Thread.current[:kv_group_plan_session] ||= {})
+        return session[key] if session.key?(key)
+
         rows = []
         building[key] = rows
         begin
           built = build_kv_group_plan(model_class, format, register, rows)
-          (Thread.current[:kv_group_plan_session] ||= []) << [key, built]
+          session[key] = built
         ensure
           building.delete(key)
           if building.empty?
