@@ -8,7 +8,7 @@ require "open3"
 
 RSpec.describe LmlPreservation do
   let(:directory) { File.expand_path("../../fixtures/lml_conformance/preservation", __dir__) }
-  let(:index) { JSON.parse(File.read(File.join(directory, "index.json"))) }
+  let(:index) { Yeptris::JSON.load(File.read(File.join(directory, "index.json"))) }
   let(:cases) { index.fetch("cases").to_h { |entry| [entry.fetch("id"), entry] } }
   let(:temporary) { Dir.mktmpdir("lml-preservation") }
 
@@ -95,7 +95,7 @@ RSpec.describe LmlPreservation do
 
   it "executes native Ruby state wire expectations without claiming portable YAML I/O" do
     result = described_class.execute(cases.fetch("state-null"), described_class::States)
-    expect(JSON.parse(result.fetch("output"))).to eq("value" => nil, "items" => [])
+    expect(Yeptris::JSON.load(result.fetch("output"))).to eq("value" => nil, "items" => [])
     expect(index.fetch("wire_profile")).to eq("ruby-native")
     expect(index.fetch("data_profile")).to eq("exact-values-decimal-v1")
     expect(cases.values.map { |entry| entry.fetch("format") }.uniq.sort).to eq(%w[json xml])
@@ -154,9 +154,9 @@ RSpec.describe LmlPreservation do
 
   it "pins equivalent JSON and safely parsed YAML schemas and actual payload digests" do
     expect(YAML.safe_load_file(File.join(directory, "schema.yaml"), aliases: false)).to eq(
-      JSON.parse(File.read(File.join(directory, "schema.json"))),
+      Yeptris::JSON.load(File.read(File.join(directory, "schema.json"))),
     )
-    manifest = JSON.parse(File.read(File.join(directory, "manifest.json")))
+    manifest = Yeptris::JSON.load(File.read(File.join(directory, "manifest.json")))
     manifest.fetch("files").each do |entry|
       expect(described_class.digest(File.binread(File.join(directory, entry.fetch("path"))))).to eq(entry.fetch("sha256"))
     end
@@ -166,7 +166,7 @@ RSpec.describe LmlPreservation do
   it "fails a missing case by ID" do
     FileUtils.cp_r("#{directory}/.", temporary)
     index.fetch("cases").shift
-    File.write(File.join(temporary, "index.json"), JSON.generate(index))
+    File.write(File.join(temporary, "index.json"), Yeptris::JSON.dump(index))
     expect(described_class.check(temporary).fetch("errors")).to include("id" => "namespace-tree", "error" => "missing case")
   end
 
@@ -175,7 +175,7 @@ RSpec.describe LmlPreservation do
     index.fetch("cases") << cases.fetch("namespace-tree").merge("id" => "unknown")
     index.fetch("cases") << cases.fetch("namespace-tree").dup
     cases.fetch("mixed-order-tree")["input"] = "<mixed/>"
-    File.write(File.join(temporary, "index.json"), JSON.generate(index))
+    File.write(File.join(temporary, "index.json"), Yeptris::JSON.dump(index))
     expect(described_class.check(temporary).fetch("errors")).to include(
       { "id" => "unknown", "error" => "unknown case" },
       { "id" => "namespace-tree", "error" => "duplicate case" },
@@ -201,11 +201,11 @@ RSpec.describe LmlPreservation do
   it "returns nonzero with the changed case ID through the read-only CLI" do
     FileUtils.cp_r("#{directory}/.", temporary)
     cases.fetch("cdata-bytes")["expected_output"] = "<cdata>a &lt; b &amp; c</cdata>"
-    bytes = JSON.generate(index)
+    bytes = Yeptris::JSON.dump(index)
     File.write(File.join(temporary, "index.json"), bytes)
     output, status = Open3.capture2(RbConfig.ruby, "scripts/lml/export_preservation.rb", "--check", "--package", temporary)
     expect(status.exitstatus).to eq(1)
-    expect(JSON.parse(output).fetch("errors")).to include("id" => "cdata-bytes", "error" => "changed case")
+    expect(Yeptris::JSON.load(output).fetch("errors")).to include("id" => "cdata-bytes", "error" => "changed case")
     expect(File.read(File.join(temporary, "index.json"))).to eq(bytes)
   end
 end

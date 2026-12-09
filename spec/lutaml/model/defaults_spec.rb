@@ -261,7 +261,7 @@ RSpec.describe DefaultsSpec::Glaze do
       context "when value is default" do
         it "does not serialize when render_default is false" do
           glaze = DefaultsSpec::NoDefaultGlaze.new
-          json = JSON.parse(glaze.to_json)
+          json = Yeptris::JSON.load(glaze.to_json)
 
           expect(json).not_to have_key("name")
           expect(json).not_to have_key("temperature")
@@ -270,7 +270,7 @@ RSpec.describe DefaultsSpec::Glaze do
 
         it "does not serialize when render_default is not set" do
           glaze = DefaultsSpec::BasicGlaze.new
-          json = JSON.parse(glaze.to_json)
+          json = Yeptris::JSON.load(glaze.to_json)
 
           expect(json).not_to have_key("name")
           expect(json).not_to have_key("temperature")
@@ -279,7 +279,7 @@ RSpec.describe DefaultsSpec::Glaze do
 
         it "serializes when render_default is true" do
           glaze = described_class.new
-          json = JSON.parse(glaze.to_json)
+          json = Yeptris::JSON.load(glaze.to_json)
 
           expect(json["opacity"]).to eq("Opaque")
           expect(json["firingTime"]).to eq(60)
@@ -302,7 +302,7 @@ RSpec.describe DefaultsSpec::Glaze do
             temperature: 1200,
             opacity: "Translucent",
           )
-          json = JSON.parse(glaze.to_json)
+          json = Yeptris::JSON.load(glaze.to_json)
 
           expect(json["name"]).to eq("Custom Glaze")
           expect(json["temperature"]).to eq(1200)

@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
-
 module Lutaml
   module Lml
     module Lsp
@@ -14,7 +12,7 @@ module Lutaml
 
         def all
           @all ||= begin
-            artifact = JSON.parse(File.read(ARTIFACT))
+            artifact = Lutaml::Model::Config.adapter_for(:json).parse(File.read(ARTIFACT))
             literals = []
             collect(artifact["entries"], literals)
             literals.grep(/\A[a-z][a-z0-9_]*\z/)

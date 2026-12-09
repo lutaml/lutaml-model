@@ -49,7 +49,7 @@ RSpec.describe Lutaml::Model::Lml::PortableJson do
   end
 
   def portable(instance)
-    JSON.parse(described_class.generate(instance))
+    Yeptris::JSON.load(described_class.generate(instance))
   end
 
   it "names the profile" do
@@ -114,7 +114,7 @@ RSpec.describe Lutaml::Model::Lml::PortableJson do
   end
 
   it "writes floats in the shared canonical float wire, including negative zero" do
-    vectors = JSON.parse(File.read(File.join(__dir__, "../../fixtures/lml_conformance/float_vectors.json")))
+    vectors = Yeptris::JSON.load(File.read(File.join(__dir__, "../../fixtures/lml_conformance/float_vectors.json")))
     vectors.each do |vector|
       float = [vector.fetch("bits")].pack("H*").unpack1("G")
       expect(portable(record_class.new(ratio: float))["ratio"]).to eq(vector.fetch("wire")), vector["bits"]
@@ -219,7 +219,7 @@ RSpec.describe Lutaml::Model::Lml::PortableJson do
   it "writes the conformance Record exactly as the portable-exact case expects" do
     require_relative "../../support/lml_conformance"
     record = LmlConformance::Record.new(label: "beyond binary64", count: 9_007_199_254_740_993, enabled: false)
-    entry = JSON.parse(File.read(File.join(__dir__, "../../fixtures/lml_conformance/core/index.json")))
+    entry = Yeptris::JSON.load(File.read(File.join(__dir__, "../../fixtures/lml_conformance/core/index.json")))
       .fetch("cases").find { |c| c["id"] == "core-json-portable-exact" }
 
     expect(described_class.generate(record)).to eq(entry.fetch("expected_output"))

@@ -520,17 +520,18 @@ RSpec.describe "Issue #185 strict cardinality" do
       )
     end
 
-    # An invalid document does not round-trip. The array reaches the writer as
-    # the attribute's value and gets stringified, which is what any singular
-    # attribute holding an over-count already does — this is not specific to
-    # enums. Pinned so the shape is a visible decision. Fixing the violation
-    # restores clean output.
-    it "does not round-trip an over-count" do
+    # An invalid document does not round-trip CLEANLY. The over-count array
+    # reaches the writer as the attribute's value and emits verbatim (the
+    # #1114 doctrine: structured data held by a scalar-declared attribute is
+    # not stringified into a non-parseable blob), so the shape stays visible
+    # and re-parses — the enum's range still refuses it on the way in.
+    # Fixing the violation restores clean output.
+    it "emits an over-count verbatim, visibly refusing the range" do
       obj = CardinalityStrictSpec::EnumSingular.from_json(
         '{"kind":["a","b"]}',
       )
 
-      expect(obj.to_json).to eq('{"kind":"[\"a\", \"b\"]"}')
+      expect(obj.to_json).to eq('{"kind":["a","b"]}')
 
       obj.kind = "a"
       expect(obj.to_json).to eq('{"kind":"a"}')

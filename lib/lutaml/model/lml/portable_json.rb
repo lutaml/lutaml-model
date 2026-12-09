@@ -68,6 +68,12 @@ module Lutaml
         # @param instance [Lutaml::Model::Serializable]
         # @param pretty [Boolean] JSON.pretty_generate instead of generate
         # @return [String] the instance as portable-exact-json-v1 text
+        #
+        # The json generator stays here deliberately: the profile's
+        # Number values ride the generator's verbatim to_json splice,
+        # which is the only way a JSON number's exact spelling survives
+        # (a native dump walks values, not spellings, and refuses
+        # custom objects).
         def generate(instance, pretty: false)
           data = self.data(instance)
           pretty ? ::JSON.pretty_generate(data) : ::JSON.generate(data)
@@ -81,10 +87,13 @@ module Lutaml
           end
 
           native = begin
-            ::JSON.parse(instance.to_json)
+            # Through the configured adapter: the yeptris parse error
+            # maps to JSON::ParserError, so the JSONError rescue below
+            # holds on both engines.
+            Lutaml::Model::Config.adapter_for(:json).parse(instance.to_json)
           rescue ::JSON::JSONError, ::SystemStackError, Lutaml::Model::CyclicModelError => e
-            # NaN/Infinity, a duplicate hash key, nesting past the json
-            # gem's limit of 100, or a model graph cyclic (refused by
+            # NaN/Infinity, a duplicate hash key, nesting past the
+            # generator's limit, or a model graph cyclic (refused by
             # name) or too deep for the recursive shapes (by stack): no
             # native output, so no portable output.
             raise RejectedError.new(:not_serializable, instance.class.name,

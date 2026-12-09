@@ -5,17 +5,63 @@ require_relative "standard_adapter"
 module Lutaml
   module Json
     module Adapter
-      # JSON parsing over the yeptris engine: Yeptris::JSON.load targets
-      # exact JSON.parse semantics (spec-pinned upstream), with a fused
-      # native materializer when the loaded libyeptris build carries it.
-      # Generation stays on the json gem (the yeptris JSON surface is
-      # load-only), so everything else inherits from the standard adapter.
+      # JSON over the yeptris engine (libyeptris C11). Yeptris::JSON.load
+      # targets exact JSON.parse semantics (spec-pinned upstream) and
+      # Yeptris::JSON.dump targets JSON.generate's compact shape, both
+      # through ONE native C walk of the host tree — the load
+      # materializer and the dump builder are mirrors, so parse and
+      # generation are byte-identical to the json gem on every pinned
+      # shape (scalars, nesting, escaping, unicode, big integers; the
+      # round-8 corpus). Pretty generation rides the engine's
+      # serialize_json_pretty and is byte-parity pinned here; the
+      # engine's documented divergences from the stdlib generator are
+      # custom objects (DumpError, where JSON.generate splices to_s)
+      # and raw Time (ISO8601 where JSON.generate writes to_s).
       class YeptrisAdapter < StandardAdapter
+        # The generator options the engine dump carries natively. A
+        # lutaml options hash whose generator-meaningful keys are all
+        # in here goes native; anything else (array_nl, object_nl,
+        # script_safe, max_nesting, ...) stays on the standard lane,
+        # where JSON.generate honors it.
+        NATIVE_DUMP_OPTIONS = %i[pretty indent].freeze
+
         def self.parse(json, _options = {})
           require_engine
           ::Yeptris::JSON.load(json)
         rescue ::Yeptris::JSON::ParseError => e
           raise parser_error(e)
+        end
+
+        def to_json(*args)
+          attributes_to_serialize = @attributes
+
+          # A JSON::State is the outer json generator's own formatting
+          # context (it reaches here only when a document is nested
+          # inside another JSON.generate call, which is the standard
+          # lane by construction): keep that protocol on super.
+          return super unless GeneratorOptions.lutaml_options?(args.first)
+
+          options = GeneratorOptions.filter(args.first || {})
+          return super unless self.class.generation_ready?
+          return super if (options.keys - NATIVE_DUMP_OPTIONS).any?
+
+          raw = args.first || {}
+          if raw[:pretty]
+            ::Yeptris::JSON.dump(attributes_to_serialize,
+                                 pretty: true,
+                                 indent: raw[:indent] || "  ")
+          else
+            ::Yeptris::JSON.dump(attributes_to_serialize)
+          end
+        end
+
+        # The engine gate for the generation lane: true where yeptris
+        # loads and answers the probe parse (the same contract parse-side
+        # detection selects on). A Config-pinned :yeptris on a host
+        # whose engine broke after detection falls back to the standard
+        # generator here instead of raising a native error.
+        def self.generation_ready?
+          available?
         end
 
         # The engine require sits outside parse's rescue so a broken

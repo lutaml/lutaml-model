@@ -2,7 +2,6 @@
 
 require "lutaml/model"
 require "lutaml/model/lml/document_validator"
-require "json"
 require "yaml"
 
 # lutaml-model#1033 card 01: the agreed document contract. The validator
@@ -18,11 +17,11 @@ RSpec.describe Lutaml::Model::Lml::DocumentValidator do
   let(:model_scoped_codes) { %i[lambda_default reserved_member duplicate_id] }
 
   def fixture(name)
-    JSON.parse(File.read(File.join(fixtures, name)))
+    Yeptris::JSON.load(File.read(File.join(fixtures, name)))
   end
 
   def deep_copy(value)
-    JSON.parse(JSON.generate(value))
+    Yeptris::JSON.load(Yeptris::JSON.dump(value))
   end
 
   def validate(hash, kind: :document)
@@ -269,7 +268,7 @@ RSpec.describe Lutaml::Model::Lml::DocumentValidator do
   end
 
   describe "schema file" do
-    let(:schema) { JSON.parse(File.read(File.expand_path("../../../schema/lml/document.schema.json", __dir__))) }
+    let(:schema) { Yeptris::JSON.load(File.read(File.expand_path("../../../schema/lml/document.schema.json", __dir__))) }
 
     it "lists the same codes, builtin types and formats as the validator" do
       defs = schema["$defs"]

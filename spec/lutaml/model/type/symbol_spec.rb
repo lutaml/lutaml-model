@@ -286,7 +286,7 @@ RSpec.describe Lutaml::Model::Type::Symbol do
     describe "JSON serialization" do
       it "serializes symbol correctly" do
         json = instance.to_json
-        parsed = JSON.parse(json)
+        parsed = Yeptris::JSON.load(json)
         expect(parsed["status"]).to eq(":active:")
         expect(parsed["name"]).to eq("Test")
       end

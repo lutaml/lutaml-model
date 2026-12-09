@@ -62,8 +62,7 @@ module Lutaml
         end
 
         def to_json(*)
-          require "json"
-          JSON.generate(to_h)
+          Lutaml::Model::Config.adapter_for(:json).generate(to_h)
         end
 
         def to_yaml
@@ -82,8 +81,8 @@ module Lutaml
         # pinned over this form — equal checksums mean equal
         # declarations, independent of key order or format.
         def canonical_json
-          require "json"
-          JSON.generate(version == LML_VERSION ? canonicalize(to_h) : canonicalize_sorted(to_h))
+          data = version == LML_VERSION ? canonicalize(to_h) : canonicalize_sorted(to_h)
+          Lutaml::Model::Config.adapter_for(:json).generate(data)
         end
 
         def checksum

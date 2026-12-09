@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
-
 module Lutaml
   module Json
     module Schema
@@ -32,7 +30,15 @@ module Lutaml
           end
 
           def format_schema(schema, options)
-            options[:pretty] ? JSON.pretty_generate(schema) : schema.to_json
+            # The configured JSON adapter renders the schema text: the
+            # yeptris dump is byte-identical to the json generator's
+            # output (the byte pins below hold on both engines).
+            adapter = Lutaml::Model::Config.adapter_for(:json)
+            if options[:pretty]
+              adapter.generate(schema, pretty: true)
+            else
+              adapter.generate(schema)
+            end
           end
 
           def generate_model_classes(schema)

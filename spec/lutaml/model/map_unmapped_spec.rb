@@ -58,7 +58,7 @@ RSpec.describe "key-value catch-all mapping (map_unmapped)" do
     model = MapUnmappedSchema.from_json(
       '{"type":"object","x-enumDescriptions":{"a":"A"},"future":true}',
     )
-    out = JSON.parse(model.to_json)
+    out = Yeptris::JSON.load(model.to_json)
 
     expect(out["x-enumDescriptions"]).to eq("a" => "A")
     expect(out["future"]).to be(true)
@@ -70,7 +70,7 @@ RSpec.describe "key-value catch-all mapping (map_unmapped)" do
     model.type = "object"
     model.extensions = { "type" => "extension-wins-only-if-unmapped" }
 
-    out = JSON.parse(model.to_json)
+    out = Yeptris::JSON.load(model.to_json)
 
     expect(out["type"]).to eq("object")
   end

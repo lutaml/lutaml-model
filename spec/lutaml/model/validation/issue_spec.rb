@@ -43,7 +43,7 @@ RSpec.describe Lutaml::Model::Validation::Issue do
 
   describe "serialization" do
     it "serializes to JSON" do
-      parsed = JSON.parse(issue.to_json)
+      parsed = Yeptris::JSON.load(issue.to_json)
       expect(parsed["severity"]).to eq("error")
       expect(parsed["code"]).to eq("TEST-001")
       expect(parsed["message"]).to eq("Something is wrong")

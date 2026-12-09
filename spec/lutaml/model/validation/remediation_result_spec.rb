@@ -10,7 +10,7 @@ RSpec.describe Lutaml::Model::Validation::RemediationResult do
       message: "Fixed",
       fixed_codes: ["DOC-020", "DOC-030"],
     )
-    parsed = JSON.parse(result.to_json)
+    parsed = Yeptris::JSON.load(result.to_json)
     expect(parsed["success"]).to be true
     expect(parsed["message"]).to eq("Fixed")
     expect(parsed["fixed_codes"]).to eq(["DOC-020", "DOC-030"])

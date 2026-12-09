@@ -8,7 +8,7 @@ require "open3"
 
 RSpec.describe LmlConformance do
   let(:directory) { File.expand_path("../../fixtures/lml_conformance/core", __dir__) }
-  let(:index) { JSON.parse(File.read(File.join(directory, "index.json"))) }
+  let(:index) { Yeptris::JSON.load(File.read(File.join(directory, "index.json"))) }
   let(:temporary) { Dir.mktmpdir("lml-conformance") }
 
   after { FileUtils.remove_entry(temporary) }
@@ -46,10 +46,10 @@ RSpec.describe LmlConformance do
     entry = index.fetch("cases").last
     expect(entry.fetch("id")).to eq("core-json-portable-exact")
     expect(entry.fetch("wire_profile")).to eq("portable-exact-json-v1")
-    expect(JSON.parse(entry.fetch("input"))).to include("count" => "9007199254740993")
+    expect(Yeptris::JSON.load(entry.fetch("input"))).to include("count" => "9007199254740993")
     result = described_class.execute(entry)
     expect(result.fetch("data")).to eq("label" => "beyond binary64", "count" => "9007199254740993", "enabled" => false)
-    expect(JSON.parse(result.fetch("output"))).to eq(result.fetch("data"))
+    expect(Yeptris::JSON.load(result.fetch("output"))).to eq(result.fetch("data"))
     expect(result.fetch("output")).to eq(entry.fetch("expected_output"))
     expect(described_class.compare(entry, result)).to be_nil
   end
@@ -83,7 +83,7 @@ RSpec.describe LmlConformance do
     described_class.files.each do |path, bytes|
       expect(File.binread(File.join(directory, path))).to eq(bytes.b)
     end
-    manifest = JSON.parse(File.read(File.join(directory, "manifest.json")))
+    manifest = Yeptris::JSON.load(File.read(File.join(directory, "manifest.json")))
     manifest.fetch("files").each do |entry|
       expect(described_class.digest(File.binread(File.join(directory, entry.fetch("path"))))).to eq(entry.fetch("sha256"))
     end
@@ -97,7 +97,7 @@ RSpec.describe LmlConformance do
     allow(File).to receive(:binread).with(gemspec_path).and_return(crlf_source)
 
     generated = described_class.files
-    manifest = JSON.parse(generated.fetch("manifest.json"))
+    manifest = Yeptris::JSON.load(generated.fetch("manifest.json"))
     dependency = manifest.fetch("dependencies").find { |entry| entry.fetch("name") == "lutaml" }
     expect(dependency.fetch("sha256")).to eq(described_class.digest(source.gsub("\r\n", "\n")))
     generated.each do |path, bytes|
@@ -107,7 +107,7 @@ RSpec.describe LmlConformance do
 
   it "loads JSON and safe YAML schemas as identical neutral trees" do
     expect(YAML.safe_load_file(File.join(directory, "schema.yaml"), aliases: false)).to eq(
-      JSON.parse(File.read(File.join(directory, "schema.json"))),
+      Yeptris::JSON.load(File.read(File.join(directory, "schema.json"))),
     )
   end
 
@@ -170,9 +170,9 @@ RSpec.describe LmlConformance do
   it "returns nonzero and a case ID for a missing case through the CLI" do
     FileUtils.cp_r("#{directory}/.", temporary)
     index.fetch("cases").shift
-    File.write(File.join(temporary, "index.json"), JSON.generate(index))
+    File.write(File.join(temporary, "index.json"), Yeptris::JSON.dump(index))
     output, status = Open3.capture2(RbConfig.ruby, "-Ilib", "scripts/lml/export_conformance.rb", "--check", "--package", temporary)
     expect(status.exitstatus).to eq(1)
-    expect(JSON.parse(output).fetch("errors")).to include("id" => "core-json", "error" => "missing case")
+    expect(Yeptris::JSON.load(output).fetch("errors")).to include("id" => "core-json", "error" => "missing case")
   end
 end

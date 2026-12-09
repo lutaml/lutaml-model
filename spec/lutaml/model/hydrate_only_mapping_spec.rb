@@ -34,7 +34,7 @@ RSpec.describe "hydrate-only mappings (serialize: false)" do
   it "round-trips through JSON without the hidden key" do
     message = HydrateOnlyMapping::Message.from_json(input.to_json)
 
-    expect(JSON.parse(message.to_json)).to eq("body" => "hello")
+    expect(Yeptris::JSON.load(message.to_json)).to eq("body" => "hello")
   end
 
   it "keeps the mapping through deep-copied mappings" do

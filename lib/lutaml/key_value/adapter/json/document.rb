@@ -9,6 +9,13 @@ module Lutaml
       module Json
         # Base class for JSON documents
         class Document < Lutaml::KeyValue::Document
+          class << self
+            # The same data-to-text seam as the real tree's Document
+            # (deprecated class, same contract).
+            def generate(data, options = {})
+              new(data).to_json(options)
+            end
+          end
         end
       end
     end

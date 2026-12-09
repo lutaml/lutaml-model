@@ -1,7 +1,10 @@
 # frozen_string_literal: true
 
+# The JSON contract surface for this file and the child processes that
+# load it without spec_helper: the real engine where it loads, the
+# json-gem fallback where it does not.
+require_relative "yeptris_contract_fallback"
 require "lutaml/model"
-require "json"
 require "yaml"
 require "digest"
 require "rexml/document"
@@ -45,7 +48,7 @@ module LmlConformance
   end
 
   def json(value)
-    JSON.generate(canonical(value))
+    ::Yeptris::JSON.dump(canonical(value))
   end
 
   def digest(bytes)
@@ -110,7 +113,7 @@ module LmlConformance
     if profile == PORTABLE_PROFILE
       # This opt-in boundary is for the three-field Record oracle only. Native
       # Ruby mappings stay unchanged; exact JSON integers never pass via Float.
-      parsed = JSON.parse(input)
+      parsed = ::Yeptris::JSON.load(input)
       count = parsed.fetch("count")
       unless count.is_a?(String) && count.match?(/\A-?(?:0|[1-9][0-9]*)\z/)
         raise ArgumentError, "portable integer requires decimal string"
@@ -119,13 +122,13 @@ module LmlConformance
       # The native String cast accepts floating/exponential forms via Float.
       # Supply an already exact Ruby Integer at this opt-in wire boundary.
       parsed["count"] = Integer(count, 10)
-      input = JSON.generate(parsed)
+      input = ::Yeptris::JSON.dump(parsed)
     end
 
     Lutaml::Model::Config.with_adapter(xml: :nokogiri) do
       record = Record.public_send("from_#{format}", input)
       data = normalized(record)
-      output = profile == PORTABLE_PROFILE ? JSON.generate(data) : record.public_send("to_#{format}")
+      output = profile == PORTABLE_PROFILE ? ::Yeptris::JSON.dump(data) : record.public_send("to_#{format}")
       { "data" => data, "output" => output }
     end
   rescue JSON::ParserError, Lutaml::Model::InvalidFormatError
@@ -225,7 +228,7 @@ module LmlConformance
     expected = entry.fetch("expected_output")
     output = actual.fetch("output")
     equal = case entry.fetch("comparison")
-            when "data" then JSON.parse(output) == JSON.parse(expected)
+            when "data" then ::Yeptris::JSON.load(output) == ::Yeptris::JSON.load(expected)
             when "xml_tree" then xml_tree(output) == xml_tree(expected)
             when "bytes" then output.b == expected.b
             else return "unknown comparison"
@@ -267,7 +270,7 @@ module LmlConformance
   end
 
   def check(directory)
-    report = replay(JSON.parse(File.read(File.join(directory, "index.json"))))
+    report = replay(::Yeptris::JSON.load(File.read(File.join(directory, "index.json"))))
     files.each do |path, bytes|
       full_path = File.join(directory, path)
       next if File.file?(full_path) && File.binread(full_path) == bytes.b
@@ -277,7 +280,7 @@ module LmlConformance
     (Dir.children(directory) - files.keys).sort.each do |path|
       report["errors"] << { "id" => "package/#{path}", "error" => "unknown file" }
     end
-    json_schema = JSON.parse(File.read(File.join(directory, "schema.json")))
+    json_schema = ::Yeptris::JSON.load(File.read(File.join(directory, "schema.json")))
     yaml_schema = YAML.safe_load_file(File.join(directory, "schema.yaml"), aliases: false)
     unless json_schema == yaml_schema
       report["errors"] << { "id" => "package/schema.yaml", "error" => "schema equivalence mismatch" }

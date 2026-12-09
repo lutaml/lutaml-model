@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "lutaml/model"
-require "json"
 require "yaml"
 require_relative "../../support/lml_export_fixtures"
 
@@ -95,16 +94,16 @@ RSpec.describe Lutaml::Model::Lml do
     let(:script) do
       <<~RUBY
         require "lutaml/model"
-        require "json"
+        require "./spec/support/yeptris_contract_fallback"
         require "./spec/support/lml_export_fixtures"
         d = Lutaml::Model::Lml::Exporter.export(LmlExportFixtures::ChoiceSequence)
-        puts JSON.generate([d.mappings["xml"]["sequence"], d.checksum])
+        puts ::Yeptris::JSON.dump([d.mappings["xml"]["sequence"], d.checksum])
       RUBY
     end
 
     def run_fresh
       out = IO.popen([RbConfig.ruby, "-Ilib", "-Ispec", "-e", script], err: %i[child out], &:read)
-      JSON.parse(out.lines.last)
+      Yeptris::JSON.load(out.lines.last)
     end
 
     it "gives identical v1 sequence bytes and checksum in separate processes" do
@@ -134,7 +133,7 @@ RSpec.describe Lutaml::Model::Lml do
   it "is byte-stable across renders and key order" do
     document = export(unit_class)
     expect(document.to_yaml).to include("model:")
-    expect(JSON.parse(document.to_json)).to eq(JSON.parse(document.canonical_json))
+    expect(Yeptris::JSON.load(document.to_json)).to eq(Yeptris::JSON.load(document.canonical_json))
   end
 
   it "round-trips: the document re-derives the model" do

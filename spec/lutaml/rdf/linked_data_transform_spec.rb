@@ -40,24 +40,24 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
     let(:result) { instance.to_jsonld }
 
     it "generates @context with namespace prefixes" do
-      parsed = JSON.parse(result)
+      parsed = Yeptris::JSON.load(result)
       expect(parsed).to have_key("@context")
       expect(parsed["@context"]["skos"]).to eq("http://www.w3.org/2004/02/skos/core#")
       expect(parsed["@context"]["ex"]).to eq("http://example.org/")
     end
 
     it "generates @type as compact IRI" do
-      parsed = JSON.parse(result)
+      parsed = Yeptris::JSON.load(result)
       expect(parsed["@type"]).to eq("skos:Concept")
     end
 
     it "generates @id from subject block" do
-      parsed = JSON.parse(result)
+      parsed = Yeptris::JSON.load(result)
       expect(parsed["@id"]).to eq("http://example.org/test")
     end
 
     it "includes predicate data" do
-      parsed = JSON.parse(result)
+      parsed = Yeptris::JSON.load(result)
       expect(parsed["name"]).to eq("test")
       expect(parsed["description"]).to eq("A test concept")
     end
@@ -78,7 +78,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
 
     it "omits @type and @id when not defined" do
       instance = MinimalJsonLdModel.new(value: "x")
-      parsed = JSON.parse(instance.to_jsonld)
+      parsed = Yeptris::JSON.load(instance.to_jsonld)
       expect(parsed).not_to have_key("@type")
       expect(parsed).not_to have_key("@id")
       expect(parsed["notation"]).to eq("x")
@@ -97,13 +97,13 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
     end
 
     it "parses JSON-LD back to model" do
-      model = JsonLdTestModel.from_jsonld(JSON.generate(jsonld_input))
+      model = JsonLdTestModel.from_jsonld(Yeptris::JSON.dump(jsonld_input))
       expect(model.name).to eq("from_jsonld")
       expect(model.description).to eq("Loaded from JSON-LD")
     end
 
     it "strips JSON-LD keywords before attribute mapping" do
-      model = JsonLdTestModel.from_jsonld(JSON.generate(jsonld_input))
+      model = JsonLdTestModel.from_jsonld(Yeptris::JSON.dump(jsonld_input))
       expect(model).to be_a(JsonLdTestModel)
     end
   end
@@ -120,7 +120,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
     end
 
     it "strips all @-prefixed keys" do
-      model = JsonLdTestModel.from_jsonld(JSON.generate(jsonld_input))
+      model = JsonLdTestModel.from_jsonld(Yeptris::JSON.dump(jsonld_input))
       expect(model.name).to eq("value_only")
     end
   end
@@ -135,7 +135,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
 
     it "produces consistent @context through round-trip" do
       json = instance.to_jsonld
-      parsed = JSON.parse(json)
+      parsed = Yeptris::JSON.load(json)
       expect(parsed["@context"]["skos"]).to eq("http://www.w3.org/2004/02/skos/core#")
       expect(parsed["@context"]["ex"]).to eq("http://example.org/")
     end
@@ -149,7 +149,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
 
     it "produces the same data model from YAML-LD as JSON-LD" do
       from_yamlld = YAML.safe_load(instance.to_yamlld)
-      from_jsonld = JSON.parse(instance.to_jsonld)
+      from_jsonld = Yeptris::JSON.load(instance.to_jsonld)
       expect(from_yamlld).to eq(from_jsonld)
     end
   end
@@ -158,7 +158,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
     let(:instance) { JsonLdTestModel.new(name: "test", description: nil) }
 
     it "omits nil values from output" do
-      parsed = JSON.parse(instance.to_jsonld)
+      parsed = Yeptris::JSON.load(instance.to_jsonld)
       expect(parsed["name"]).to eq("test")
       expect(parsed).not_to have_key("description")
     end
@@ -188,7 +188,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
     it "serializes and deserializes typed values" do
       instance = TypedJsonLdModel.new(label: "test", count: 42, active: true)
       json = instance.to_jsonld
-      parsed = JSON.parse(json)
+      parsed = Yeptris::JSON.load(json)
       expect(parsed["notation"]).to eq(42)
       expect(parsed["note"]).to be(true)
 
@@ -247,13 +247,13 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
 
     it "generates @type as array for multiple types" do
       instance = MultiTypeJsonLdModel.new(name: "multi")
-      parsed = JSON.parse(instance.to_jsonld)
+      parsed = Yeptris::JSON.load(instance.to_jsonld)
       expect(parsed["@type"]).to eq(["skos:Concept", "dcterms:Agent"])
     end
 
     it "generates @type as string for single type" do
       instance = JsonLdTestModel.new(name: "single")
-      parsed = JSON.parse(instance.to_jsonld)
+      parsed = Yeptris::JSON.load(instance.to_jsonld)
       expect(parsed["@type"]).to eq("skos:Concept")
     end
   end
@@ -280,7 +280,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
 
     it "generates @type @id in context for uri_reference predicates" do
       instance = UriRefJsonLdModel.new(name: "test", related: ["skos:other"])
-      parsed = JSON.parse(instance.to_jsonld)
+      parsed = Yeptris::JSON.load(instance.to_jsonld)
       expect(parsed["@context"]["related"]).to eq({
                                                     "@id" => "http://www.w3.org/2004/02/skos/core#related",
                                                     "@type" => "@id",
@@ -289,7 +289,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
 
     it "serializes URI reference as @id object" do
       instance = UriRefJsonLdModel.new(name: "test", related: ["skos:other"])
-      parsed = JSON.parse(instance.to_jsonld)
+      parsed = Yeptris::JSON.load(instance.to_jsonld)
       expect(parsed["related"]).to eq([{ "@id" => "skos:other" }])
     end
 
@@ -312,7 +312,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
       end)
 
       instance = SingleUriRefModel.new(name: "test", link: "skos:something")
-      parsed = JSON.parse(instance.to_jsonld)
+      parsed = Yeptris::JSON.load(instance.to_jsonld)
       expect(parsed["related"]).to eq({ "@id" => "skos:something" })
     end
   end
@@ -359,7 +359,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
         name: "grp1",
         children: [JsonLdChildModel.new(cid: "a", label: "Alpha")],
       )
-      parsed = JSON.parse(parent.to_jsonld)
+      parsed = Yeptris::JSON.load(parent.to_jsonld)
       expect(parsed["@context"]["member"]).to eq({
                                                    "@id" => "http://www.w3.org/2004/02/skos/core#member",
                                                    "@type" => "@id",
@@ -374,7 +374,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
           JsonLdChildModel.new(cid: "b", label: "Beta"),
         ],
       )
-      parsed = JSON.parse(parent.to_jsonld)
+      parsed = Yeptris::JSON.load(parent.to_jsonld)
       parent_resource = parsed["@graph"].find { |r| r["@type"] }
       expect(parent_resource["member"]).to eq([
                                                 { "@id" => "http://example.org/item/a" },
@@ -387,7 +387,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
         name: "grp1",
         children: [JsonLdChildModel.new(cid: "a", label: "Alpha")],
       )
-      parsed = JSON.parse(parent.to_jsonld)
+      parsed = Yeptris::JSON.load(parent.to_jsonld)
       member = parsed["@graph"].find { |r| r["prefLabel"] == "Alpha" }
       expect(member).not_to be_nil
       expect(member["@id"]).to eq("http://example.org/item/a")
@@ -398,7 +398,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
         name: "grp1",
         children: [JsonLdChildModel.new(cid: "a", label: "Alpha")],
       )
-      parsed = JSON.parse(parent.to_jsonld)
+      parsed = Yeptris::JSON.load(parent.to_jsonld)
       expect(parsed["@context"]["skos"]).to eq("http://www.w3.org/2004/02/skos/core#")
       expect(parsed["@context"]["ex"]).to eq("http://example.org/")
     end
@@ -435,7 +435,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
         name: "grp",
         items: [UnlinkedChild.new(label: "a")],
       )
-      parsed = JSON.parse(parent.to_jsonld)
+      parsed = Yeptris::JSON.load(parent.to_jsonld)
       expect(parsed["@context"]).not_to have_key("member")
     end
   end
@@ -457,7 +457,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
 
     it "omits @type when no types declared" do
       instance = NoTypeJsonLdModel.new(name: "test")
-      parsed = JSON.parse(instance.to_jsonld)
+      parsed = Yeptris::JSON.load(instance.to_jsonld)
       expect(parsed).not_to have_key("@type")
     end
   end
@@ -505,7 +505,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
           JsonLdDynChild.new(cid: "b", label: "Beta"),
         ],
       )
-      parsed = JSON.parse(parent.to_jsonld)
+      parsed = Yeptris::JSON.load(parent.to_jsonld)
       parent_resource = parsed["@graph"].find do |r|
         r["@type"] == "skos:Collection"
       end
@@ -520,7 +520,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
         name: "grp1",
         children: [JsonLdDynChild.new(cid: "a", label: "Alpha")],
       )
-      parsed = JSON.parse(parent.to_jsonld)
+      parsed = Yeptris::JSON.load(parent.to_jsonld)
       member = parsed["@graph"].find { |r| r["prefLabel"] == "Alpha" }
       expect(member).not_to be_nil
     end
@@ -588,7 +588,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
           leaves: [JsonLdLeaf.new(value: "l1", lid: "x")],
         )],
       )
-      parsed = JSON.parse(root.to_jsonld)
+      parsed = Yeptris::JSON.load(root.to_jsonld)
       expect(parsed["@context"]["skos"]).to eq("http://www.w3.org/2004/02/skos/core#")
       expect(parsed["@context"]["ex"]).to eq("http://example.org/")
     end
@@ -602,7 +602,7 @@ RSpec.describe Lutaml::Rdf::LinkedDataTransform do
           leaves: [JsonLdLeaf.new(value: "l1", lid: "x")],
         )],
       )
-      parsed = JSON.parse(root.to_jsonld)
+      parsed = Yeptris::JSON.load(root.to_jsonld)
       graph = parsed["@graph"]
       types = graph.map { |r| r["@type"] }
       expect(types).to include("skos:Collection")

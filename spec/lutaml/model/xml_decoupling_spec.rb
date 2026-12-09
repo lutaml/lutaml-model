@@ -115,7 +115,7 @@ RSpec.describe "XML decoupling from core model" do
     it "serializes to JSON" do
       instance = key_value_only_class.new(name: "Alice", age: 30, active: true)
       json = instance.to_json
-      parsed = JSON.parse(json)
+      parsed = Yeptris::JSON.load(json)
 
       expect(parsed["name"]).to eq("Alice")
       expect(parsed["age"]).to eq(30)

@@ -209,7 +209,7 @@ RSpec.describe ChildMapping do
         instance = ChildMapping::Prefixes.from_json(prefixes_json)
         serialized = instance.to_json
 
-        expect(JSON.parse(serialized)).to eq(JSON.parse(prefixes_json))
+        expect(Yeptris::JSON.load(serialized)).to eq(Yeptris::JSON.load(prefixes_json))
       end
     end
   end

@@ -96,7 +96,7 @@ RSpec.describe "polymorphic scalar members under a Serializable base" do
     it "serializes and deserializes a mixed member array item by item" do
       json = PolyTextElement.new(content: ["a", PolyTextElement.new(content: "b")]).to_json
 
-      expect(JSON.parse(json)).to eq("content" => ["a", { "content" => "b" }])
+      expect(Yeptris::JSON.load(json)).to eq("content" => ["a", { "content" => "b" }])
       back = PolyTextElement.from_json(json).content
       expect(back.first).to eq("a")
       expect(back.last).to be_a(Lutaml::Model::Serializable)

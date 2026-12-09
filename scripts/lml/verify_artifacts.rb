@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "optparse"
+require "json"
+require_relative "../../lib/lutaml/model"
 require_relative "../../lib/lutaml/model/lml/artifact_verifier"
 
 if $PROGRAM_NAME == __FILE__

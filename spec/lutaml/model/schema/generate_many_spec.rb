@@ -19,7 +19,7 @@ end
 RSpec.describe Lutaml::Model::Schema::BaseSchema do
   describe ".generate_many" do
     it "covers every root in one document without a top-level $ref" do
-      parsed = JSON.parse(
+      parsed = Yeptris::JSON.load(
         Lutaml::Model::Schema::JsonSchema.generate_many(
           [GenerateManySpec::Source, GenerateManySpec::Other],
         ),
@@ -31,7 +31,7 @@ RSpec.describe Lutaml::Model::Schema::BaseSchema do
     end
 
     it "registers a class shared by several roots once" do
-      parsed = JSON.parse(
+      parsed = Yeptris::JSON.load(
         Lutaml::Model::Schema::JsonSchema.generate_many(
           [GenerateManySpec::Source, GenerateManySpec::Consumer],
         ),

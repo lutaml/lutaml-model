@@ -3,14 +3,13 @@
 require "spec_helper"
 require_relative "../../../lml_spec_setup"
 require "stringio"
-require "json"
 require "open3"
 require "rbconfig"
 require "lutaml/lml/lsp"
 
 RSpec.describe "LSP server" do
   def frame(message)
-    body = JSON.generate(message)
+    body = Yeptris::JSON.dump(message)
     "Content-Length: #{body.bytesize}\r\n\r\n#{body}"
   end
 
@@ -28,7 +27,7 @@ RSpec.describe "LSP server" do
       end
       break unless headers["content-length"]
 
-      messages << JSON.parse(scanner.read(headers["content-length"].to_i))
+      messages << Yeptris::JSON.load(scanner.read(headers["content-length"].to_i))
     end
     messages
   end

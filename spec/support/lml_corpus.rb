@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "digest"
-require "json"
 require "open3"
 require "tmpdir"
 
@@ -28,7 +27,7 @@ module LmlCorpus
   end
 
   def expected(package)
-    JSON.parse(File.read(File.join(package, "manifest.json")))
+    ::Yeptris::JSON.load(File.read(File.join(package, "manifest.json")))
       .fetch("files").to_h { |entry| [entry.fetch("path"), entry.fetch("sha256")] }
   end
 

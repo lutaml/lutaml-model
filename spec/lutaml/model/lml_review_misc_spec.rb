@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 require "fileutils"
 require "open3"
 require "tmpdir"
@@ -101,7 +100,7 @@ RSpec.describe "LML review round-3 misc fixes" do
 
     context "with a manifest lacking files" do
       let(:manifest) do
-        JSON.parse(File.read(File.join(fixtures, "valid.json"))).tap { |m| m.delete("files") }
+        Yeptris::JSON.load(File.read(File.join(fixtures, "valid.json"))).tap { |m| m.delete("files") }
       end
       let(:pin) { lml::ArtifactVerifier.checksum(manifest) }
 
@@ -114,11 +113,11 @@ RSpec.describe "LML review round-3 misc fixes" do
       it "makes the CLI exit 1 with a JSON verdict" do
         Dir.mktmpdir do |dir|
           path = File.join(dir, "manifest.json")
-          File.write(path, JSON.generate(manifest))
+          File.write(path, Yeptris::JSON.dump(manifest))
           out, err, status = Open3.capture3(RbConfig.ruby, "scripts/lml/verify_artifacts.rb",
                                             "--manifest", path, "--expected-sha256", pin)
           expect(status.exitstatus).to eq(1), "#{out}#{err}"
-          expect(JSON.parse(err)).to include("verified" => false)
+          expect(Yeptris::JSON.load(err)).to include("verified" => false)
         end
       end
     end

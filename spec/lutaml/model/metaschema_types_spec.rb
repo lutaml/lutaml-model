@@ -296,7 +296,7 @@ RSpec.describe "NIST Metaschema simple data types" do
         end
       end)
 
-      properties = JSON.parse(Lutaml::Model::Schema.to_json(JsonWiredNode))
+      properties = Yeptris::JSON.load(Lutaml::Model::Schema.to_json(JsonWiredNode))
         .fetch("$defs").fetch("JsonWiredNode").fetch("properties")
 
       expect(properties.fetch("id").fetch("pattern"))

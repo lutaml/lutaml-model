@@ -59,13 +59,29 @@ model_class: nil)
         def serialize_item(value, rule, options = {})
           return nil if value.nil?
           return nil if Lutaml::Model::Utils.uninitialized?(value)
+
           # A stored Type::Value wrapper emits through its own to_<format>
           # contract (lutaml-model#1386): the identity fast path below is
           # for RAW stored values — builtin scalars — and handing the
           # wrapper itself to the adapter splices its to_json return
           # verbatim into the document.
-          return value.public_send(:"to_#{format}") if
-            value.is_a?(::Lutaml::Model::Type::Value)
+          if value.is_a?(::Lutaml::Model::Type::Value)
+            return value.public_send(:"to_#{format}") unless format == :json
+
+            # The standard json-gem contract (lutaml-model#1394): a
+            # custom type's to_json returns JSON TEXT, and the emission
+            # carries that text's VALUE — re-encoding the text as a
+            # string double-encodes every structured fragment (the
+            # relaton LocalizedText shape). The text resolves through
+            # the native parser before it reaches the document tree,
+            # which is also what keeps the yeptris generation lane
+            # (a native dump) fed with pure JSON data. Text that is
+            # not valid JSON — a bare Ruby string content, the
+            # protocol violation lutaml-model#1386 documented — falls
+            # back to the text itself, which the generator encodes as
+            # a quoted JSON string.
+            return resolve_json_data(value.to_json)
+          end
 
           # Compiled serialize plan (TODO.perf/07): the rule-invariant
           # probes — identity-fast builtin scalars, Reference, union,
@@ -90,6 +106,38 @@ model_class: nil)
             serialize_nested_model(value, rule, options)
           else
             serialize_primitive(value, rule)
+          end
+        end
+
+        # Resolves a custom type's JSON emission to the JSON data the
+        # document carries (lutaml-model#1394). The framework's
+        # Type::Value#to_json returns the raw stored value when no
+        # format serializer is registered, and a custom type's override
+        # returns JSON TEXT: strings resolve through the native parser
+        # (invalid text — the protocol violation #1386 documented —
+        # falls back to the text, which the generator quotes), JSON
+        # natives pass through, and any other object produces the same
+        # to_s spelling the json generator spliced via Object#to_json,
+        # keeping the native dump lane byte-identical to the standard
+        # lane (the engine itself refuses custom objects). The
+        # no-engine guard keeps the platforms without the yeptris gem
+        # on the json-gem lane: their standard adapter generates the
+        # document, and the text falls through to it unchanged.
+        def resolve_json_data(value)
+          case value
+          when ::String
+            return value unless defined?(::Yeptris::JSON)
+
+            begin
+              ::Yeptris::JSON.load(value)
+            rescue ::Yeptris::JSON::ParseError
+              value
+            end
+          when ::NilClass, ::TrueClass, ::FalseClass, ::Integer, ::Float,
+               ::Array, ::Hash
+            value
+          else
+            value.to_s
           end
         end
 
@@ -192,8 +240,13 @@ model_class: nil)
               return to_fn.call(rule.attribute_type.new(value))
             end
 
-            wrapped_value = rule.attribute_type.new(value)
-            wrapped_value.public_send(:"to_#{format}")
+            emitted = rule.attribute_type.new(value)
+              .public_send(:"to_#{format}")
+            # The json-gem to_json contract resolves the same way on
+            # this fallthrough as on the wrapper branch above (#1394).
+            return emitted unless format == :json
+
+            resolve_json_data(emitted)
           else
             value
           end

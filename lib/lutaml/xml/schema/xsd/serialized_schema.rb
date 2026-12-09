@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
-
 module Lutaml
   module Xml
     module Schema
@@ -40,14 +38,15 @@ module Lutaml
             new(
               file_path: file_path,
               target_namespace: schema.target_namespace,
-              schema_data: JSON.generate(schema_hash),
+              schema_data: Lutaml::Model::Config.adapter_for(:json)
+                .generate(schema_hash),
             )
           end
 
           # Deserialize back to a Schema object
           # @return [Schema]
           def to_schema
-            data = JSON.parse(schema_data)
+            data = Lutaml::Model::Config.adapter_for(:json).parse(schema_data)
 
             # Create a minimal Schema object with the essential data
             schema = Schema.new(

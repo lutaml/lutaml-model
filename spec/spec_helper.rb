@@ -108,6 +108,10 @@ end
 # configuration example
 require "lutaml/model"
 require "lutaml/xml"
+# The JSON contract surface for specs: real yeptris where the engine
+# loads, the json-gem fallback where it does not (Windows). Required
+# before the suites so load-time spec code can use Yeptris::JSON.
+require_relative "support/yeptris_contract_fallback"
 require_relative "support/test_namespaces"
 require_relative "support/test_adapter_config"
 # require "lutaml/xml/adapter/moxml_adapter"

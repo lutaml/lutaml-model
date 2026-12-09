@@ -44,7 +44,7 @@ RSpec.describe "Multi-format model" do
   describe "JSON format" do
     it "serializes without @context" do
       json = instance.to_json
-      parsed = JSON.parse(json)
+      parsed = Yeptris::JSON.load(json)
       expect(parsed).not_to have_key("@context")
       expect(parsed["name"]).to eq("test")
       expect(parsed["code"]).to eq("42")
@@ -60,7 +60,7 @@ RSpec.describe "Multi-format model" do
   describe "JSON-LD format" do
     it "serializes with @type and @id" do
       jsonld = instance.to_jsonld
-      parsed = JSON.parse(jsonld)
+      parsed = Yeptris::JSON.load(jsonld)
       expect(parsed["@type"]).to eq("skos:Concept")
       expect(parsed["@id"]).to eq("http://example.org/concept/42")
       expect(parsed["prefLabel"]).to eq("test")
@@ -91,8 +91,8 @@ RSpec.describe "Multi-format model" do
 
   describe "cross-format independence" do
     it "JSON serialization does not affect JSON-LD" do
-      json_parsed = JSON.parse(instance.to_json)
-      jsonld_parsed = JSON.parse(instance.to_jsonld)
+      json_parsed = Yeptris::JSON.load(instance.to_json)
+      jsonld_parsed = Yeptris::JSON.load(instance.to_jsonld)
       expect(json_parsed).not_to have_key("@type")
       expect(jsonld_parsed).to have_key("@type")
     end
@@ -122,7 +122,7 @@ RSpec.describe "Multi-format model" do
 
     it "produces the same data model as JSON-LD" do
       from_yamlld = YAML.safe_load(instance.to_yamlld)
-      from_jsonld = JSON.parse(instance.to_jsonld)
+      from_jsonld = Yeptris::JSON.load(instance.to_jsonld)
       expect(from_yamlld).to eq(from_jsonld)
     end
   end

@@ -107,8 +107,8 @@ RSpec.describe "Round-trip fidelity" do
       restored = RtJsonLdModel.from_jsonld(json1)
       json2 = restored.to_jsonld
 
-      ctx1 = JSON.parse(json1)["@context"]
-      ctx2 = JSON.parse(json2)["@context"]
+      ctx1 = Yeptris::JSON.load(json1)["@context"]
+      ctx2 = Yeptris::JSON.load(json2)["@context"]
       expect(ctx1).to eq(ctx2)
     end
 

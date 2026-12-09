@@ -678,7 +678,7 @@ RSpec.describe Lutaml::Model::Collection do
 
     it "does not attempt to parse simple string values as JSON/YAML" do
       # This test ensures that when processing ["Title One", "Title Two", "Title Three"]
-      # the individual strings are not passed to JSON.parse() or YAML.parse()
+      # the individual strings are not passed to the JSON parser or YAML.parse()
       # which would fail since "Title One" is not valid JSON
 
       # Mock the JSON parser to ensure it's not called on individual strings

@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
@@ -13,7 +12,7 @@ RSpec.describe "LML Ruby portable_json interop fixture" do
   let(:fixtures) { File.expand_path("../../fixtures/lml_conformance", __dir__) }
   let(:lib) { File.expand_path("../../../lib", __dir__) }
   let(:path) { File.join(fixtures, "ruby_portable_interop.json") }
-  let(:fixture) { JSON.parse(File.read(path)) }
+  let(:fixture) { Yeptris::JSON.load(File.read(path)) }
 
   it "is byte-identical to a fresh regeneration" do
     Dir.mktmpdir do |dir|
@@ -27,7 +26,7 @@ RSpec.describe "LML Ruby portable_json interop fixture" do
   end
 
   it "pins the value shapes the ports must reproduce" do
-    first = JSON.parse(fixture["outputs"][0])
+    first = Yeptris::JSON.load(fixture["outputs"][0])
     expect(fixture["outputs"].size).to eq(3)
     expect(fixture["bundle"]["models"].keys).to contain_exactly("Interop::Rec@default", "Interop::Tag@default")
     expect(first["count"]).to eq("9007199254740993")

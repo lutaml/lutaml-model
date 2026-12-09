@@ -1322,7 +1322,14 @@ child_mappings, options)
                    when :toml then :to_toml
                    else :"to_#{format}"
                    end
-          type.new(value).public_send(reader)
+          emitted = type.new(value).public_send(reader)
+          # The standard json-gem contract (lutaml-model#1394): a custom
+          # type's to_json returns JSON TEXT, and the emission carries
+          # that text's VALUE — the singular path resolves it exactly
+          # like the collection path does (ValueSerializer#serialize_item).
+          return emitted unless format == :json
+
+          value_serializer.resolve_json_data(emitted)
         else
           value
         end

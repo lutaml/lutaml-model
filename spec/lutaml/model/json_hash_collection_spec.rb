@@ -25,13 +25,13 @@ RSpec.describe "hash-valued entries on string collections (#1114)" do
   end
 
   it "keeps the hash structure on parse" do
-    model = JsonHashCollectionSpec::Probe.from_json(JSON.dump(data))
+    model = JsonHashCollectionSpec::Probe.from_json(Yeptris::JSON.dump(data))
     expect(model.files).to eq([{ "regular" => "Roboto-Regular.ttf" }])
   end
 
   it "round-trips the hash through to_json" do
-    model = JsonHashCollectionSpec::Probe.from_json(JSON.dump(data))
-    expect(JSON.parse(model.to_json)["files"])
+    model = JsonHashCollectionSpec::Probe.from_json(Yeptris::JSON.dump(data))
+    expect(Yeptris::JSON.load(model.to_json)["files"])
       .to eq([{ "regular" => "Roboto-Regular.ttf" }])
   end
 end

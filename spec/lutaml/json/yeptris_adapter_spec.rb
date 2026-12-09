@@ -27,9 +27,33 @@ RSpec.describe Lutaml::Json::Adapter::YeptrisAdapter do
   describe "#to_json" do
     subject(:document) { described_class.new(attributes) }
 
-    it "serializes via the inherited json generator" do
+    it "serializes through the native dump (JSON.generate byte parity)" do
       expect(document.to_json)
         .to eq('{"name":"John","age":30,"roles":["admin","dev"]}')
+      expect(document.to_json).to eq(JSON.generate(attributes))
+    end
+
+    it "pretty-prints through the engine (JSON.pretty_generate byte parity)" do
+      pretty = document.to_json(pretty: true)
+      expect(pretty).to eq(JSON.pretty_generate(attributes))
+      expect(pretty.lines.first).to eq("{\n")
+    end
+
+    it "honors the indent option" do
+      pretty = document.to_json(pretty: true, indent: "    ")
+      expect(pretty).to eq(JSON.pretty_generate(attributes, indent: "    "))
+    end
+
+    it "keeps the json State protocol on the standard lane" do
+      # Nested inside an outer generator, the document's to_json
+      # receives the outer State and splices through it.
+      expect(JSON.pretty_generate({ "doc" => document }))
+        .to eq(JSON.pretty_generate({ "doc" => attributes }))
+    end
+
+    it "delegates exotic generator options to the standard lane" do
+      expect(document.to_json(pretty: true, object_nl: "\n\n"))
+        .to eq(JSON.pretty_generate(attributes, object_nl: "\n\n"))
     end
   end
 

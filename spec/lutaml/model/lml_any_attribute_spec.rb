@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "json"
 require_relative "../../support/lml_any_attribute_fixtures"
 
 # lutaml-model#1033 card 02g: the XML catch-all attribute mapping
@@ -25,7 +24,7 @@ RSpec.describe "LML any_attribute rule" do
   end
 
   def with_rules(extra, attributes: nil)
-    copy = JSON.parse(JSON.generate(document))
+    copy = Yeptris::JSON.load(Yeptris::JSON.dump(document))
     copy["attributes"] = attributes if attributes
     copy["mappings"]["xml"]["rules"] = extra
     copy
@@ -42,7 +41,7 @@ RSpec.describe "LML any_attribute rule" do
 
   it "validates the exported document and the schema lists the kind" do
     expect(refusal { validate(document) }).to be_nil
-    schema = JSON.parse(File.read(File.expand_path("../../../schema/lml/document.schema.json", __dir__)))
+    schema = Yeptris::JSON.load(File.read(File.expand_path("../../../schema/lml/document.schema.json", __dir__)))
     expect(schema.dig("$defs", "rule", "properties", "kind", "enum")).to include("any_attribute")
   end
 

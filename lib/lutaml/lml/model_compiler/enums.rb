@@ -102,7 +102,7 @@ module Lutaml
                   "enum #{enum_def.name}: from_table artifact #{reference.inspect} not found"
           end
 
-          envelope = JSON.parse(File.read(path))
+          envelope = Lutaml::Model::Config.adapter_for(:json).parse(File.read(path))
           table = envelope["tables"].to_h[enum_def.from_table_name]
           unless table
             raise ArgumentError,

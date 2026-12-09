@@ -76,7 +76,7 @@ end
 
 RSpec.describe Lutaml::Model::Schema::JsonSchema do
   describe ".generate" do
-    let(:parsed_schema) { JSON.parse(schema) }
+    let(:parsed_schema) { Yeptris::JSON.load(schema) }
 
     context "with basic model" do
       let(:schema) do

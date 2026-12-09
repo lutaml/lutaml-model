@@ -79,7 +79,7 @@ RSpec.describe "RDF graph-aware serialization" do
   end
 
   describe "JSON-LD serialization with members" do
-    subject(:jsonld) { JSON.parse(container.to_jsonld) }
+    subject(:jsonld) { Yeptris::JSON.load(container.to_jsonld) }
 
     it "includes @context" do
       expect(jsonld["@context"]).to include("ex")
@@ -128,7 +128,7 @@ RSpec.describe "RDF graph-aware serialization" do
     end
 
     it "serializes only members to jsonld @graph" do
-      jsonld = JSON.parse(model.to_jsonld)
+      jsonld = Yeptris::JSON.load(model.to_jsonld)
       expect(jsonld["@graph"].length).to eq(2)
       items = jsonld["@graph"].select { |r| r["@type"] == "ex:Item" }
       expect(items.length).to eq(2)

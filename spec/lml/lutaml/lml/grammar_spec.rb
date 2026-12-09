@@ -452,7 +452,7 @@ RSpec.describe "LML Grammar" do
       expect(File).to exist(Lutaml::Lml::Grammar::ARTIFACT_PATH),
              "run `rake parg` to (re)generate the shipped artifact"
 
-      envelope = JSON.parse(File.read(Lutaml::Lml::Grammar::ARTIFACT_PATH))
+      envelope = Yeptris::JSON.load(File.read(Lutaml::Lml::Grammar::ARTIFACT_PATH))
       expect(envelope["source"]).to eq(File.read(Lutaml::Lml::Grammar::GRAMMAR_PATH)),
              "grammar/lml.artifact.json is stale; run `rake parg`"
     end

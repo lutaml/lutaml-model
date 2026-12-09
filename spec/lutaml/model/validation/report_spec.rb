@@ -26,7 +26,7 @@ RSpec.describe Lutaml::Model::Validation::Report do
   end
 
   it "serializes to JSON" do
-    parsed = JSON.parse(report.to_json)
+    parsed = Yeptris::JSON.load(report.to_json)
     expect(parsed["source"]).to eq("test.xml")
     expect(parsed["valid"]).to be(false)
     expect(parsed["timestamp"]).not_to be_nil

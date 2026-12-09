@@ -191,7 +191,7 @@ RSpec.describe "LML serialization hooks" do
     it "writes through the installed hooks" do
       json = measure.new(amount: 2, category: "abc", note: "z").to_json
 
-      expect(JSON.parse(json)).to eq("amount" => 2, "category" => "ABC", "note" => "note:z")
+      expect(Yeptris::JSON.load(json)).to eq("amount" => 2, "category" => "ABC", "note" => "note:z")
     end
 
     it "reads through the installed hooks" do

@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 require "strscan"
 require_relative "bundle"
 require_relative "document_validator"
@@ -144,7 +143,7 @@ module Lutaml
           return unless frame && frame[:expect_key]
 
           frame[:expect_key] = false
-          key = JSON.parse(token)
+          key = Lutaml::Model::Config.adapter_for(:json).parse(token)
           if frame[:keys].key?(key)
             raise RejectedError.new(:invalid_document, "bundle", "duplicate key #{RejectedError.show(key)}", import: true)
           end
@@ -157,7 +156,11 @@ module Lutaml
         def self.parse(text)
           text = utf8_text(text)
           reject_duplicate_keys!(text)
-          JSON.parse(text, max_nesting: DocumentValidator::MAX_DEPTH)
+          # Through the configured adapter: the yeptris parse error maps
+          # to JSON::ParserError (the rescue's contract), and over-deep
+          # documents still refuse — DocumentValidator.validate! enforces
+          # the MAX_DEPTH walk on the parsed tree below.
+          Lutaml::Model::Config.adapter_for(:json).parse(text)
         rescue JSON::ParserError => e
           raise RejectedError.new(:invalid_document, "bundle", "not valid JSON: #{e.message.lines.first.to_s.strip}",
                                   import: true)

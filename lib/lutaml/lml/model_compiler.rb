@@ -6,8 +6,6 @@ require "lutaml/lml/model_compiler/enums"
 require "lutaml/lml/model_compiler/serialization_mappings"
 require "lutaml/lml/model_compiler/string_formats"
 
-require "json"
-
 module Lutaml
   module Lml
     # Compiles LML model definitions into anonymous

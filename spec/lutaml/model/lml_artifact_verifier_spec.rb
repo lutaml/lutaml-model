@@ -6,7 +6,7 @@ require_relative "../../../lib/lutaml/model/lml/artifact_verifier"
 
 RSpec.describe Lutaml::Model::Lml::ArtifactVerifier do
   let(:fixtures) { File.expand_path("../../fixtures/lml_artifacts", __dir__) }
-  let(:manifest) { JSON.parse(File.read(File.join(fixtures, "valid.json"))) }
+  let(:manifest) { Yeptris::JSON.load(File.read(File.join(fixtures, "valid.json"))) }
   let(:pin) { File.read(File.join(fixtures, "valid.sha256")).strip }
   let(:artifact_root) { Dir.mktmpdir("lml-artifact") }
   let(:verifier) { described_class.new(root: artifact_root, expected_sha256: pin) }

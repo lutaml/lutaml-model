@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 require "lutaml/model/lml"
 
 RSpec.describe "LML review round-4 probe fixes (encoding, float enums, bundle input)" do
@@ -150,8 +149,8 @@ RSpec.describe "LML review round-4 probe fixes (encoding, float enums, bundle in
     end
 
     def bundle_in_register(register)
-      text = JSON.generate(lml.export_bundle([R5Holder]).to_h)
-      JSON.parse(text.gsub("@default", "@#{register}").gsub('"register":"default"', "\"register\":\"#{register}\""))
+      text = Yeptris::JSON.dump(lml.export_bundle([R5Holder]).to_h)
+      Yeptris::JSON.load(text.gsub("@default", "@#{register}").gsub('"register":"default"', "\"register\":\"#{register}\""))
     end
 
     it "still reports an unregistered register" do
