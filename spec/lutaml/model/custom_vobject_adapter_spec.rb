@@ -252,6 +252,21 @@ module CustomVobjectAdapterSpec
     end
   end
 
+  class VcardWithDefaultEncoding < Lutaml::Model::Serializable
+    attribute :n, :string
+    attribute :adr, :string
+
+    vobject do
+      component_root "VCARD"
+      map_property "N", to: :n
+      map_property "ADR", to: :adr
+    end
+  end
+
+  class CardWithoutMapping < Lutaml::Model::Serializable
+    attribute :fn, :string
+  end
+
   # ADR fields hold lists (RFC 6350 section 6.3.1): a collection
   # attribute takes the comma-separated items of its field.
   class VcardAddress < Lutaml::Model::Serializable
@@ -815,6 +830,29 @@ module CustomVobjectAdapterSpec
           "ORG:Other\\, Inc.;Sales\r\nEND:VCARD\r\n",
         )
       end
+    end
+  end
+
+  RSpec.describe VcardWithDefaultEncoding do
+    {
+      "N" => 'Doe\;Smith;Jane;;;',
+      "ADR" => ";;1 Main St,Unit 2;Springfield;;12345;",
+    }.each do |name, value|
+      it "preserves the field separators and escaping of #{name}" do
+        data = "BEGIN:VCARD\r\n#{name}:#{value}\r\nEND:VCARD\r\n"
+
+        expect(described_class.from_vobject(data).to_vobject).to eq(data)
+      end
+    end
+  end
+
+  RSpec.describe CardWithoutMapping do
+    it "rejects input when the model has no vobject component root" do
+      data = "BEGIN:VCARD\r\nFN:x\r\nEND:VCARD\r\n"
+
+      expect { described_class.from_vobject(data) }
+        .to raise_error(Lutaml::Model::InvalidFormatError,
+                        /declares no vobject component_root/)
     end
   end
 

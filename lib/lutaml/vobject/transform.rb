@@ -13,7 +13,8 @@ module Lutaml
     class Transform < Lutaml::Model::Transform
       def data_to_model(data, _format = :vobject, _options = {})
         mapping = mappings_for(:vobject, lutaml_register)
-        instances = root_components(data, mapping).map do |component|
+        name = required_component_root(mapping)
+        instances = root_components(data, name).map do |component|
           build_component(model_class, mapping, attributes, component)
         end
         instances.one? ? instances.first : instances
@@ -28,22 +29,23 @@ module Lutaml
 
       # --- reading -------------------------------------------------
 
-      def root_components(data, mapping)
+      def required_component_root(mapping)
+        name = mapping.component_root
+        return name.upcase if name
+
+        raise ArgumentError, "#{model_class} declares no vobject component_root"
+      end
+
+      def root_components(data, name)
         components = case data
                      when Document then data.components
                      when Hash then [data]
                      else Array(data)
                      end
-        name = mapping.component_root&.upcase
-        found = if name
-                  components.select { |c| c[:name] == name }
-                else
-                  components
-                end
+        found = components.select { |component| component[:name] == name }
         return found unless found.empty?
 
-        raise ArgumentError,
-              "No #{name ? "BEGIN:#{name}" : 'vObject'} component found"
+        raise ArgumentError, "No BEGIN:#{name} component found"
       end
 
       def build_component(klass, mapping, attrs, component)
@@ -300,7 +302,8 @@ module Lutaml
 
         case rule.vobject_name
         when "GEO", "RRULE", "URL" then :raw
-        when "ORG" then mapping.component_root.to_s.upcase == "VCARD" ? :structured : :text
+        when "ADR", "N", "ORG"
+          mapping.component_root.to_s.upcase == "VCARD" ? :structured : :text
         else :text
         end
       end

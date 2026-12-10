@@ -64,15 +64,15 @@ module Lutaml
       # type: :structured marks a property whose model splits the value
       # into fields (map_field_set / map_field), or whose string retains
       # field separators. Parsed strings retain their original escaping;
-      # new or edited strings use semicolons as separators. VCARD's ORG
-      # is structured even without an explicit type.
+      # new or edited strings use semicolons as separators. VCARD's ADR,
+      # N and ORG are structured even without an explicit type.
       # Use type: :raw for values with their own wire syntax, such as URIs.
       def map_property(name, to:, type: :simple, **options)
         add_mapping(name.to_s.downcase, to, type: type, **options)
       end
 
-      # Default mappings (a model with no vobject block) map each
-      # attribute to the property of the same name.
+      # Used by the default mapping builder to map attributes by name.
+      # Top-level vObject models still need a declared component_root.
       def map_element(name, to:, **options)
         map_property(name, to: to, **options)
       end
