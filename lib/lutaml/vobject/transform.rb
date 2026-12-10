@@ -13,8 +13,10 @@ module Lutaml
     class Transform < Lutaml::Model::Transform
       def data_to_model(data, _format = :vobject, _options = {})
         mapping = mappings_for(:vobject, lutaml_register)
-        component = root_component(data, mapping)
-        build_component(model_class, mapping, attributes, component)
+        instances = root_components(data, mapping).map do |component|
+          build_component(model_class, mapping, attributes, component)
+        end
+        instances.one? ? instances.first : instances
       end
 
       def model_to_data(model, _format = :vobject, _options = {})
@@ -26,7 +28,7 @@ module Lutaml
 
       # --- reading -------------------------------------------------
 
-      def root_component(data, mapping)
+      def root_components(data, mapping)
         components = case data
                      when Document then data.components
                      when Hash then [data]
@@ -34,11 +36,11 @@ module Lutaml
                      end
         name = mapping.component_root&.upcase
         found = if name
-                  components.find { |c| c[:name] == name }
+                  components.select { |c| c[:name] == name }
                 else
-                  components.first
+                  components
                 end
-        return found if found
+        return found unless found.empty?
 
         raise ArgumentError,
               "No #{name ? "BEGIN:#{name}" : 'vObject'} component found"

@@ -695,6 +695,17 @@ module CustomVobjectAdapterSpec
         expect(card).to eq(full_vcard)
       end
 
+      it "reads every contact in a multi-contact file and round-trips it" do
+        data = "BEGIN:VCARD\r\nFN:A\r\nEND:VCARD\r\n" \
+               "BEGIN:VCARD\r\nFN:B\r\nEND:VCARD\r\n"
+        cards = described_class.from_vobject(data)
+
+        expect(cards).to be_an(Array)
+        expect(cards).to all(be_a(described_class))
+        expect(cards.map(&:fn)).to eq(%w[A B])
+        expect(described_class.to_vobject(cards)).to eq(data)
+      end
+
       it "parses ISO date-time BDAY correctly" do
         card = described_class.from_vobject(iso_date_time_vcard)
         expect(card.bday.value.to_s).to eq("19961022T140000Z")
@@ -996,6 +1007,24 @@ module CustomVobjectAdapterSpec
 
       expect(described_class.to_vobject(cards)).to eq(
         "#{data}BEGIN:VCARD\r\nNOTE:Other\r\nEND:VCARD\r\n",
+      )
+    end
+
+    it "reads back a serialized batch while preserving nested components" do
+      cards = [described_class.from_vobject(data), described_class.new(note: "Other")]
+      serialized = described_class.to_vobject(cards)
+
+      expect(described_class.from_vobject(serialized)).to eq(cards)
+    end
+
+    it "hydrates every matching root in a parsed component list" do
+      other = "BEGIN:VCARD\r\nNOTE:Other\r\nEND:VCARD\r\n"
+      tree = Lutaml::Vobject::Parser.parse(
+        "#{data}BEGIN:VEVENT\r\nEND:VEVENT\r\n#{other}",
+      )
+
+      expect(described_class.of_vobject(tree)).to eq(
+        [described_class.from_vobject(data), described_class.from_vobject(other)],
       )
     end
 
