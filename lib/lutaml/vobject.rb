@@ -10,6 +10,7 @@ module Lutaml
     autoload :Parser, "#{__dir__}/vobject/parser"
     autoload :Serializer, "#{__dir__}/vobject/serializer"
     autoload :TextValue, "#{__dir__}/vobject/text_value"
+    autoload :StructuredString, "#{__dir__}/vobject/structured_string"
     autoload :Document, "#{__dir__}/vobject/document"
     autoload :Mapping, "#{__dir__}/vobject/mapping"
     autoload :MappingRule, "#{__dir__}/vobject/mapping_rule"

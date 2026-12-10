@@ -59,7 +59,7 @@ module Lutaml
               build_component(type, child_mapping,
                               type.attributes(lutaml_register), entry)
             else
-              read_property(type, entry)
+              read_property(type, entry, structured_property?(mapping, rule))
             end
           end
           next if values.empty?
@@ -77,8 +77,10 @@ module Lutaml
         end
       end
 
-      def read_property(type, property)
-        return read_scalar(type, property[:value]) unless model_type?(type)
+      def read_property(type, property, structured)
+        unless model_type?(type)
+          return read_scalar(type, property[:value], structured: structured)
+        end
 
         mapping = type.mappings_for(:vobject, lutaml_register)
         attrs = type.attributes(lutaml_register)
@@ -94,7 +96,8 @@ module Lutaml
                     fields ||= split_unescaped(property[:value], ";")
                     read_field(child_type, attribute, fields[rule.name])
                   elsif rule.value?
-                    read_scalar(child_type, property[:value])
+                    read_scalar(child_type, property[:value],
+                                structured: structured)
                   elsif rule.parameter?
                     read_parameter(child_type, attribute,
                                    property[:params][rule.vobject_name])
@@ -128,8 +131,12 @@ module Lutaml
         attribute.collection? ? casted : casted.first
       end
 
-      def read_scalar(type, raw)
+      def read_scalar(type, raw, structured: false)
         return nil if raw.nil?
+
+        if structured && string_type?(type)
+          return cast(type, StructuredString.new(raw))
+        end
 
         cast(type, string_type?(type) ? TextValue.unescape(raw) : raw)
       end
@@ -184,7 +191,8 @@ module Lutaml
                            type.attributes(lutaml_register), value
                          )
                        else
-                         write_property(rule, type, value)
+                         write_property(rule, type, value,
+                                        structured_property?(mapping, rule))
                        end
           end
         end
@@ -192,10 +200,11 @@ module Lutaml
         { name: name.upcase, entries: entries }
       end
 
-      def write_property(rule, type, value)
+      def write_property(rule, type, value, structured)
         property = { name: rule.vobject_name, group: nil, params: {} }
         unless model_type?(type)
-          return property.merge(value: write_scalar(type, value))
+          return property.merge(value: write_scalar(type, value,
+                                                   structured: structured))
         end
 
         mapping = type.mappings_for(:vobject, lutaml_register)
@@ -212,7 +221,10 @@ module Lutaml
           if child_rule.field?
             fields[child_rule.name] = write_field(child_type, child_value)
           elsif child_rule.value?
-            text = write_scalar(child_type, child_value) unless child_value.nil?
+            unless child_value.nil?
+              text = write_scalar(child_type, child_value,
+                                  structured: structured)
+            end
           elsif child_rule.parameter? && !child_value.nil?
             property[:params][child_rule.vobject_name] =
               Array(child_value).map { |item| serialize(child_type, item) }
@@ -237,9 +249,23 @@ module Lutaml
         end.join(",")
       end
 
-      def write_scalar(type, value)
+      def write_scalar(type, value, structured: false)
         text = serialize(type, value)
-        string_type?(type) ? TextValue.escape(text) : text
+        return text unless string_type?(type)
+        return TextValue.escape(text) unless structured
+
+        if value.is_a?(StructuredString) && value == text
+          original = value.original_encoding
+          return original if original
+        end
+
+        text.split(";", -1).map { |field| TextValue.escape(field) }.join(";")
+      end
+
+      def structured_property?(mapping, rule)
+        rule.type == :structured ||
+          (mapping.component_root.to_s.upcase == "VCARD" &&
+           rule.vobject_name == "ORG")
       end
 
       def serialize(type, value)

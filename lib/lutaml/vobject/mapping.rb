@@ -61,7 +61,10 @@ module Lutaml
       end
 
       # type: :structured marks a property whose model splits the value
-      # into fields (map_field_set / map_field).
+      # into fields (map_field_set / map_field), or whose string retains
+      # field separators. Parsed strings retain their original escaping;
+      # new or edited strings use semicolons as separators. VCARD's ORG
+      # is structured even without an explicit type.
       def map_property(name, to:, type: :simple, **options)
         add_mapping(name.to_s.downcase, to, type: type, **options)
       end

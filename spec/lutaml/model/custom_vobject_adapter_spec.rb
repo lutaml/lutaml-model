@@ -241,6 +241,17 @@ module CustomVobjectAdapterSpec
     end
   end
 
+  class VcardWithStringStructure < Lutaml::Model::Serializable
+    attribute :n, :string
+    attribute :custom, :string
+
+    vobject do
+      component_root "VCARD"
+      map_property "N", to: :n, type: :structured
+      map_property "X-STRUCTURED", to: :custom, type: :structured
+    end
+  end
+
   # ADR fields hold lists (RFC 6350 section 6.3.1): a collection
   # attribute takes the comma-separated items of its field.
   class VcardAddress < Lutaml::Model::Serializable
@@ -730,6 +741,80 @@ module CustomVobjectAdapterSpec
       it "escapes them again on output" do
         expect(described_class.from_vobject(data).to_vobject).to eq(data)
       end
+    end
+
+    describe "structured ORG strings" do
+      it "preserves organization units and escaped commas on a round trip" do
+        data = "BEGIN:VCARD\r\n" \
+               "ORG:ABC\\, Inc.;North American Division;Marketing\r\n" \
+               "END:VCARD\r\n"
+
+        card = described_class.from_vobject(data)
+
+        expect(card.org).to eq("ABC, Inc.;North American Division;Marketing")
+        expect(card.to_vobject).to eq(data)
+      end
+
+      it "distinguishes literal semicolons from organization unit separators" do
+        data = "BEGIN:VCARD\r\n" \
+               "ORG:ABC\\; Inc.;Sales\\, Marketing;Path\\\\;\r\n" \
+               "END:VCARD\r\n"
+
+        expect(described_class.from_vobject(data).to_vobject).to eq(data)
+      end
+
+      it "writes organization units from a newly assigned string" do
+        card = described_class.new(org: "ABC, Inc.;Marketing;")
+
+        expect(card.to_vobject).to eq(
+          "BEGIN:VCARD\r\nORG:ABC\\, Inc.;Marketing;\r\nEND:VCARD\r\n",
+        )
+      end
+
+      it "retains escape distinctions when a parsed string is copied" do
+        data = "BEGIN:VCARD\r\nORG:ABC\\; Inc.;Marketing\r\nEND:VCARD\r\n"
+        original = described_class.from_vobject(data)
+        copy = described_class.new(org: original.org.dup)
+
+        expect(copy.to_vobject).to eq(data)
+      end
+
+      it "uses a replacement value and still escapes ordinary text properties" do
+        card = described_class.from_vobject(
+          "BEGIN:VCARD\r\nORG:ABC\\; Inc.;Marketing\r\nEND:VCARD\r\n",
+        )
+        card.org = "Other, Inc.;Sales"
+        card.fn = "Doe; Jane"
+
+        expect(card.to_vobject).to eq(
+          "BEGIN:VCARD\r\nFN:Doe\\; Jane\r\n" \
+          "ORG:Other\\, Inc.;Sales\r\nEND:VCARD\r\n",
+        )
+      end
+    end
+  end
+
+  RSpec.describe VcardWithStringStructure do
+    it "honors type: :structured for N and custom string properties" do
+      data = "BEGIN:VCARD\r\nN:Doe;John;;;\r\n" \
+             "X-STRUCTURED:one\\;two;three,four;;\r\nEND:VCARD\r\n"
+
+      card = described_class.from_vobject(data)
+
+      expect(card.n).to eq("Doe;John;;;")
+      expect(card.custom).to eq("one;two;three,four;;")
+      expect(card.to_vobject).to eq(data)
+    end
+
+    it "serializes an edited string instead of replaying the parsed value" do
+      card = described_class.from_vobject(
+        "BEGIN:VCARD\r\nN:Doe;John;;;\r\nEND:VCARD\r\n",
+      )
+      card.n.replace("Smith;Jane;;;")
+
+      expect(card.to_vobject).to eq(
+        "BEGIN:VCARD\r\nN:Smith;Jane;;;\r\nEND:VCARD\r\n",
+      )
     end
   end
 
