@@ -137,11 +137,11 @@ model_class: nil)
             begin
               require "yeptris"
               ::Yeptris::JSON.load(value)
-            rescue ::LoadError, ::NameError, ::StandardError
+            rescue ::StandardError
               begin
                 require "json"
                 ::JSON.parse(value)
-              rescue ::StandardError, ::LoadError
+              rescue ::StandardError
                 value
               end
             end
