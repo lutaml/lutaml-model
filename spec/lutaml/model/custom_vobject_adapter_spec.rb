@@ -646,6 +646,19 @@ module CustomVobjectAdapterSpec
       end
     end
 
+    describe ".to_vobject" do
+      it "writes repeated models as consecutive component blocks" do
+        data = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:J\r\nEND:VCARD\r\n"
+        card = described_class.from_vobject(data)
+
+        expect(described_class.to_vobject([card, card])).to eq(data * 2)
+      end
+
+      it "writes an empty batch as an empty string" do
+        expect(described_class.to_vobject([])).to eq("")
+      end
+    end
+
     describe ".from_vobject" do
       let(:iso_date_time_vcard) do
         <<~VCARD
@@ -976,6 +989,14 @@ module CustomVobjectAdapterSpec
       trees = described_class.as_vobject(cards)
 
       expect(described_class.of_vobject(trees)).to eq(cards)
+    end
+
+    it "writes a batch in order while preserving nested components" do
+      cards = [described_class.from_vobject(data), described_class.new(note: "Other")]
+
+      expect(described_class.to_vobject(cards)).to eq(
+        "#{data}BEGIN:VCARD\r\nNOTE:Other\r\nEND:VCARD\r\n",
+      )
     end
 
     it "selects the mapped root from a parsed component list" do

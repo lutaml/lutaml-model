@@ -16,7 +16,9 @@ module Lutaml
       end
 
       def to_vobject(*)
-        Serializer.serialize(components)
+        # as_vobject returns one component list per model in a batch.
+        # Join those lists for the writer; nested components stay in :entries.
+        Serializer.serialize(components.flatten(1))
       end
 
       def to_a
