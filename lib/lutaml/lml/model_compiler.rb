@@ -72,6 +72,20 @@ module Lutaml
         @compiled
       end
 
+      def load(path)
+        files = File.directory?(path) ? Dir.glob(File.join(path, "*.{lml,lutaml}")) : [path]
+        extensions = %w[.lml .lutaml]
+        documents = files.map do |file|
+          unless extensions.include?(File.extname(file))
+            raise ArgumentError, "Expected an .lml or .lutaml file: #{file}"
+          end
+
+          File.open(file) { |input| Lutaml::Lml.parse_document(input) }
+        end
+        compile_documents(documents)
+        @compiled
+      end
+
       def hydrate(input)
         doc = input.is_a?(Document) ? input : Lutaml::Lml.parse_document(input)
         compile_document(doc) unless @compiled.any?
@@ -119,16 +133,22 @@ module Lutaml
       private
 
       def compile_document(doc)
-        @declared_namespaces = Array(doc.namespaces)
-        @serialization_mappings = Array(doc.serialization_mappings)
-        doc.classes.each { |c| compile_class(c) }
-        hoist_class_serialization_mappings(doc)
-        doc.enums.each { |e| compile_enum(e) }
-        doc.data_types.each { |dt| compile_data_type(dt) }
+        compile_documents([doc])
+      end
+
+      def compile_documents(documents)
+        @declared_namespaces = documents.flat_map { |doc| Array(doc.namespaces) }
+        @serialization_mappings = documents.flat_map { |doc| Array(doc.serialization_mappings) }
+        documents.each do |doc|
+          doc.classes.each { |c| compile_class(c) }
+          hoist_class_serialization_mappings(doc)
+          doc.enums.each { |e| compile_enum(e) }
+          doc.data_types.each { |dt| compile_data_type(dt) }
+        end
         resolve_forward_references
         apply_xml_mappings
         apply_key_value_mappings
-        register_string_formats(doc)
+        documents.each { |doc| register_string_formats(doc) }
       end
 
       def resolve_forward_references
