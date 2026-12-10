@@ -85,13 +85,13 @@ jobs:
             lines = File.readlines("Gemfile")
             out = []; skip = false
             lines.each do |l|
-              if l =~ /gem\s+["\x27]lutaml-model["\x27]/
+              if l =~ /gem\s+["\x27](lutaml-model|lutaml)["\x27]/
                 skip = true; next
               end
               if skip && l =~ /^\s+\w+:/; next; end
               skip = false; out << l
             end
-            out << "gem \"lutaml-model\", path: \"#{path}\"\n"
+            out << "gem \"lutaml\", path: \"#{path}\"\n"
             File.write("Gemfile", out.join)
           ' /tmp/main-checkout
           bundle install --jobs=4
@@ -122,13 +122,13 @@ jobs:
             lines = File.readlines("Gemfile")
             out = []; skip = false
             lines.each do |l|
-              if l =~ /gem\s+["\x27]lutaml-model["\x27]/
+              if l =~ /gem\s+["\x27](lutaml-model|lutaml)["\x27]/
                 skip = true; next
               end
               if skip && l =~ /^\s+\w+:/; next; end
               skip = false; out << l
             end
-            out << "gem \"lutaml-model\", path: \"#{path}\"\n"
+            out << "gem \"lutaml\", path: \"#{path}\"\n"
             File.write("Gemfile", out.join)
           ' ${{ github.workspace }}
           bundle install --jobs=4
