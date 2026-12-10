@@ -205,11 +205,17 @@ module Lutaml
         building = (Thread.current[:kv_group_plan_building] ||= {})
         return building[key] if building.key?(key)
 
+        # Shared children may have completed earlier in this session.
+        # Reuse them before commit, keeping them private until the
+        # outermost build succeeds just like the in-progress rows.
+        session = (Thread.current[:kv_group_plan_session] ||= {})
+        return session[key] if session.key?(key)
+
         rows = []
         building[key] = rows
         begin
           built = build_kv_group_plan(model_class, format, register, rows)
-          (Thread.current[:kv_group_plan_session] ||= []) << [key, built]
+          session[key] = built
         ensure
           building.delete(key)
           if building.empty?
