@@ -126,12 +126,24 @@ model_class: nil)
         def resolve_json_data(value)
           case value
           when ::String
-            return value unless defined?(::Yeptris::JSON)
-
+            # The native parser is the gem's own runtime dependency, but
+            # it loads LAZILY (the YAML adapter loader requires it on
+            # first use) — the `defined?` guard silently passed the text
+            # through unparsed on the JSON dump path whenever no YAML
+            # document had been read yet, and the generator then escaped
+            # the text a second time (#1394). Require it before parsing;
+            # the stdlib parser backs the native one up, and a non-JSON
+            # text stays a string (the generator quotes it).
             begin
+              require "yeptris"
               ::Yeptris::JSON.load(value)
-            rescue ::Yeptris::JSON::ParseError
-              value
+            rescue ::LoadError, ::NameError, ::StandardError
+              begin
+                require "json"
+                ::JSON.parse(value)
+              rescue ::StandardError, ::LoadError
+                value
+              end
             end
           when ::NilClass, ::TrueClass, ::FalseClass, ::Integer, ::Float,
                ::Array, ::Hash
