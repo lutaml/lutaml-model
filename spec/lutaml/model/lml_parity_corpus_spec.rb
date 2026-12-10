@@ -47,6 +47,37 @@ RSpec.describe LmlParityCorpus do
     end
   end
 
+  it "discovers a sibling checkout for the argument-free check" do
+    Dir.mktmpdir do |directory|
+      ruby_checkout = File.join(directory, "lutaml")
+      inventory_dir = File.join(directory, "lutaml-rs", "docs", "parity")
+      FileUtils.mkdir_p([ruby_checkout, inventory_dir])
+      write_inventory(inventory_dir, ids)
+      script = File.expand_path("../../../scripts/lml/export_parity_corpus.rb", __dir__)
+      output, errors, status = Open3.capture3(
+        { "LML_PARITY_INVENTORY" => nil }, RbConfig.ruby, script, "--check", chdir: ruby_checkout
+      )
+      expect(status.success?).to be(true), errors
+      expect(JSON.parse(output).fetch("errors")).to be_empty
+    end
+  end
+
+  it "tags custom value type refusals with the feature that blocks export" do
+    rows = index.fetch("refused").select { |row| row.fetch("detail").include?("Nsp1String") }
+    expect(rows.map { |row| row.fetch("model_id") }).to contain_exactly("Person@default", "Address@default")
+    expect(rows).to all(include("feature_id" => "type.value", "reason" => "unsupported_type"))
+  end
+
+  it "emits the declared preferences default as portable YAML" do
+    entry = cases.find { |item| item.fetch("id") == "sample-defaults" }
+    schema = JSON.parse(File.read(File.join(package, "schema.json")))
+    attributes = schema.fetch("models").fetch(entry.fetch("model_id")).fetch("attributes")
+    default = attributes.find { |field| field.fetch("name") == "preferences" }.fetch("default").fetch("value")
+    preferences = YAML.safe_load(entry.fetch("expected_output")).fetch("preferences")
+    expect(preferences).to eq(default)
+    expect(preferences).to eq(entry.fetch("expected_data").fetch("preferences"))
+  end
+
   it "pins formats, exact typed values and fixture refusals" do
     expect(cases.map { |entry| entry.fetch("format") }.uniq).to contain_exactly("json", "xml", "yaml", "toml")
     expect(cases).to all(include("feature_id" => a_kind_of(String), "feature_ids" => a_kind_of(Array)))

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "bigdecimal"
+require "pathname"
 require_relative "lml_conformance"
 require_relative "test_namespaces"
 require_relative "../fixtures/address"
@@ -76,8 +77,8 @@ module LmlParityCorpus
 
   def refusals
     [
-      refusal(Person, "xml.namespaces"),
-      refusal(Address, "collections"),
+      refusal(Person, "type.value"),
+      refusal(Address, "type.value"),
       refusal(Ceramic, "type.value"),
       { "feature_id" => "serialization-hooks", "model_id" => "Person@default",
         "reason" => "executable_mapping", "detail" => "Person's YAML lastName calls Ruby methods." },
@@ -94,6 +95,21 @@ module LmlParityCorpus
   rescue Lutaml::Model::Lml::RejectedError => e
     { "feature_id" => feature, "model_id" => "#{model.name}@default",
       "reason" => e.reason.to_s, "detail" => e.detail }
+  end
+
+  def default_inventory
+    lane_root = ".lanes/lutaml-rs"
+    inventory = "docs/parity/inventory.yaml"
+    roots = Pathname.pwd.ascend.map(&:to_s) + [File.expand_path("~/lutaml")]
+    roots.each do |root|
+      sibling = File.join(root, "lutaml-rs", inventory)
+      return sibling if File.file?(sibling)
+
+      lane = Dir.glob(File.join(root, lane_root, "879-01-*", inventory)).first
+      return lane if lane
+    end
+
+    raise ArgumentError, "Inventory checkout not found. Supply --inventory PATH or LML_PARITY_INVENTORY"
   end
 
   def inventory_ids(path)
@@ -165,7 +181,7 @@ module LmlParityCorpus
       raise ArgumentError, LmlConformance.json(errors) unless errors.empty?
 
       cases.each do |entry|
-        result = execute(entry, model_for(entry))
+        result = execute(entry, model_for(entry, declaration))
         entry.merge!("expected_data" => result.fetch("data"), "expected_output" => result.fetch("output"),
                      "expected_error" => nil)
       end
@@ -188,7 +204,13 @@ module LmlParityCorpus
     payload.merge("manifest.json" => LmlConformance.json(manifest))
   end
 
-  def model_for(entry)
+  def model_for(entry, declaration)
+    # Replay the bound defaults from the portable declaration. The original
+    # fixture's Ruby Proc returns a Symbol key that has no portable wire form.
+    if entry.fetch("id") == "sample-defaults"
+      return Lutaml::Model::Lml.import_bundle(declaration).fetch("SampleModel@default")
+    end
+
     inputs.find { |input| input.first == entry.fetch("id") }.fetch(1)
   end
 
@@ -197,7 +219,7 @@ module LmlParityCorpus
                                        toml: :toml_rb, &block)
   end
 
-  def replay(index, ids)
+  def replay(index, ids, declaration)
     cases = index.fetch("cases")
     errors = validate_features(cases, index.fetch("refused"), ids)
     expected_ids = inputs.map(&:first)
@@ -211,7 +233,7 @@ module LmlParityCorpus
                   "duplicate case"
                 else
                   executed << id
-                  LmlConformance.compare(entry, execute(entry, model_for(entry)))
+                  LmlConformance.compare(entry, execute(entry, model_for(entry, declaration)))
                 end
         errors << { "id" => id, "error" => error } if error
       end
@@ -222,7 +244,8 @@ module LmlParityCorpus
 
   def check(directory, ids)
     index = ::Yeptris::JSON.load(File.read(File.join(directory, "index.json")))
-    report = replay(index, ids)
+    declaration = File.read(File.join(directory, "schema.json"))
+    report = replay(index, ids, declaration)
     expected = files(ids)
     expected.each do |path, bytes|
       full_path = File.join(directory, path)
