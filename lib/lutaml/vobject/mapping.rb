@@ -56,8 +56,9 @@ module Lutaml
         @element_type = element_type
       end
 
-      def map_value(to:, **options)
-        add_mapping(:value, to, type: :simple, **options)
+      # Use type: :property_group to map the group prefix to an attribute.
+      def map_value(to:, type: :simple, **options)
+        add_mapping(:value, to, type: type, **options)
       end
 
       # type: :structured marks a property whose model splits the value
@@ -65,6 +66,7 @@ module Lutaml
       # field separators. Parsed strings retain their original escaping;
       # new or edited strings use semicolons as separators. VCARD's ORG
       # is structured even without an explicit type.
+      # Use type: :raw for values with their own wire syntax, such as URIs.
       def map_property(name, to:, type: :simple, **options)
         add_mapping(name.to_s.downcase, to, type: type, **options)
       end

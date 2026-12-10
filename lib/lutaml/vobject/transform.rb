@@ -53,21 +53,38 @@ module Lutaml
           next unless attribute
 
           type = attribute.type(lutaml_register)
-          values = matching_entries(entries, rule).map do |entry|
+          matches = matching_entries(entries, rule)
+          values = matches.map do |entry|
             if rule.component?
               child_mapping = type.mappings_for(:vobject, lutaml_register)
               build_component(type, child_mapping,
                               type.attributes(lutaml_register), entry)
             else
-              read_property(type, entry, structured_property?(mapping, rule))
+              read_property(type, entry, property_encoding(mapping, rule))
             end
           end
           next if values.empty?
 
           assign(instance, rule, attribute, values)
+          unless rule.component? || model_type?(type)
+            remember_scalar_groups(instance, rule, attribute, matches)
+          end
         end
 
         instance
+      end
+
+      # Scalars cannot all carry metadata themselves (for example integers).
+      # Keep each parsed group with the assigned value at that occurrence.
+      def remember_scalar_groups(instance, rule, attribute, matches)
+        groups = matches.map { |entry| entry[:group] }
+        return unless groups.any?
+
+        assigned = instance.public_send(rule.to)
+        values = attribute.collection? ? Array(assigned) : [assigned]
+        metadata = instance.instance_variable_get(:@vobject_scalar_groups) || {}
+        metadata[rule.name] = values.zip(groups)
+        instance.instance_variable_set(:@vobject_scalar_groups, metadata)
       end
 
       def matching_entries(entries, rule)
@@ -77,15 +94,18 @@ module Lutaml
         end
       end
 
-      def read_property(type, property, structured)
+      def read_property(type, property, encoding)
         unless model_type?(type)
-          return read_scalar(type, property[:value], structured: structured)
+          return read_scalar(type, property[:value], encoding: encoding)
         end
 
         mapping = type.mappings_for(:vobject, lutaml_register)
         attrs = type.attributes(lutaml_register)
         instance = type.new
         fields = nil
+        if property[:group]
+          instance.instance_variable_set(:@vobject_property_group, property[:group])
+        end
 
         mapping.mappings.each do |rule|
           attribute = attrs[rule.to]
@@ -95,9 +115,11 @@ module Lutaml
           value = if rule.field?
                     fields ||= split_unescaped(property[:value], ";")
                     read_field(child_type, attribute, fields[rule.name])
+                  elsif rule.type == :property_group
+                    cast(child_type, property[:group]) if property[:group]
                   elsif rule.value?
                     read_scalar(child_type, property[:value],
-                                structured: structured)
+                                encoding: value_encoding(rule, encoding))
                   elsif rule.parameter?
                     read_parameter(child_type, attribute,
                                    property[:params][rule.vobject_name])
@@ -131,14 +153,16 @@ module Lutaml
         attribute.collection? ? casted : casted.first
       end
 
-      def read_scalar(type, raw, structured: false)
+      def read_scalar(type, raw, encoding:)
         return nil if raw.nil?
 
-        if structured && string_type?(type)
+        return cast(type, raw) if encoding == :raw || !text_type?(type)
+
+        if encoding == :structured
           return cast(type, StructuredString.new(raw))
         end
 
-        cast(type, string_type?(type) ? TextValue.unescape(raw) : raw)
+        cast(type, TextValue.unescape(raw))
       end
 
       def cast(type, text)
@@ -184,15 +208,19 @@ module Lutaml
           next unless attribute
 
           type = attribute.type(lutaml_register)
-          each_value(model, rule, attribute) do |value|
+          groups = model.instance_variable_get(:@vobject_scalar_groups)&.[](rule.name)
+          mapped_values(model, rule, attribute).each_with_index do |value, index|
             entries << if rule.component?
                          write_component(
                            type.mappings_for(:vobject, lutaml_register),
                            type.attributes(lutaml_register), value
                          )
                        else
-                         write_property(rule, type, value,
-                                        structured_property?(mapping, rule))
+                         property = write_property(rule, type, value,
+                                                   property_encoding(mapping, rule))
+                         original, group = groups&.[](index)
+                         property[:group] = group if group && original.equal?(value)
+                         property
                        end
           end
         end
@@ -200,13 +228,14 @@ module Lutaml
         { name: name.upcase, entries: entries }
       end
 
-      def write_property(rule, type, value, structured)
+      def write_property(rule, type, value, encoding)
         property = { name: rule.vobject_name, group: nil, params: {} }
         unless model_type?(type)
           return property.merge(value: write_scalar(type, value,
-                                                   structured: structured))
+                                                   encoding: encoding))
         end
 
+        property[:group] = value.instance_variable_get(:@vobject_property_group)
         mapping = type.mappings_for(:vobject, lutaml_register)
         attrs = type.attributes(lutaml_register)
         text = nil
@@ -220,10 +249,12 @@ module Lutaml
           child_value = present(value.public_send(child_rule.to))
           if child_rule.field?
             fields[child_rule.name] = write_field(child_type, child_value)
+          elsif child_rule.type == :property_group
+            property[:group] = child_value.nil? ? nil : serialize(child_type, child_value)
           elsif child_rule.value?
             unless child_value.nil?
               text = write_scalar(child_type, child_value,
-                                  structured: structured)
+                                  encoding: value_encoding(child_rule, encoding))
             end
           elsif child_rule.parameter? && !child_value.nil?
             property[:params][child_rule.vobject_name] =
@@ -249,10 +280,10 @@ module Lutaml
         end.join(",")
       end
 
-      def write_scalar(type, value, structured: false)
+      def write_scalar(type, value, encoding:)
         text = serialize(type, value)
-        return text unless string_type?(type)
-        return TextValue.escape(text) unless structured
+        return text if encoding == :raw || !text_type?(type)
+        return TextValue.escape(text) unless encoding == :structured
 
         if value.is_a?(StructuredString) && value == text
           original = value.original_encoding
@@ -262,10 +293,18 @@ module Lutaml
         text.split(";", -1).map { |field| TextValue.escape(field) }.join(";")
       end
 
-      def structured_property?(mapping, rule)
-        rule.type == :structured ||
-          (mapping.component_root.to_s.upcase == "VCARD" &&
-           rule.vobject_name == "ORG")
+      def property_encoding(mapping, rule)
+        return rule.type if %i[raw structured].include?(rule.type)
+
+        case rule.vobject_name
+        when "GEO", "RRULE", "URL" then :raw
+        when "ORG" then mapping.component_root.to_s.upcase == "VCARD" ? :structured : :text
+        else :text
+        end
+      end
+
+      def value_encoding(rule, fallback)
+        rule.type == :raw ? :raw : fallback
       end
 
       def serialize(type, value)
@@ -274,12 +313,11 @@ module Lutaml
         type.respond_to?(:serialize) ? type.serialize(value).to_s : value.to_s
       end
 
-      def each_value(model, rule, attribute, &block)
+      def mapped_values(model, rule, attribute)
         value = present(model.public_send(rule.to))
-        return if value.nil?
+        return [] if value.nil?
 
-        values = attribute.collection? ? Array(value) : [value]
-        values.each(&block)
+        attribute.collection? ? Array(value) : [value]
       end
 
       def present(value)
@@ -290,8 +328,9 @@ module Lutaml
         type.is_a?(Class) && type <= Lutaml::Model::Serialize
       end
 
-      def string_type?(type)
-        type.is_a?(Class) && type <= Lutaml::Model::Type::String
+      def text_type?(type)
+        type.is_a?(Class) && type <= Lutaml::Model::Type::String &&
+          !(type <= Lutaml::Model::Type::Uri)
       end
     end
   end

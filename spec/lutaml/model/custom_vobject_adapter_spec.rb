@@ -818,6 +818,120 @@ module CustomVobjectAdapterSpec
     end
   end
 
+  class CalendarSyntax < Lutaml::Model::Serializable
+    attribute :rrule, :string
+    attribute :geo, :string
+    attribute :custom, :string
+
+    vobject do
+      component_root "VEVENT"
+      map_property "RRULE", to: :rrule
+      map_property "GEO", to: :geo
+      map_property "X-RR", to: :custom, type: :raw
+    end
+  end
+
+  class CardSyntax < Lutaml::Model::Serializable
+    attribute :url, :string
+    attribute :custom_uri, :uri
+    attribute :source, :string
+    attribute :geo, :string
+
+    vobject do
+      component_root "VCARD"
+      map_property "URL", to: :url
+      map_property "X-URI", to: :custom_uri
+      map_property "SOURCE", to: :source, type: :raw
+      map_property "GEO", to: :geo
+    end
+  end
+
+  RSpec.describe CalendarSyntax do
+    it "round-trips default recurrence and coordinate properties" do
+      data = "BEGIN:VEVENT\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE\r\n" \
+             "GEO:37.386013;-122.082932\r\nEND:VEVENT\r\n"
+
+      expect(described_class.from_vobject(data).to_vobject).to eq(data)
+    end
+
+    it "writes new raw strings without escaping recurrence syntax" do
+      model = described_class.new(custom: "FREQ=WEEKLY;BYDAY=MO,WE")
+
+      expect(model.to_vobject).to eq(
+        "BEGIN:VEVENT\r\nX-RR:FREQ=WEEKLY;BYDAY=MO,WE\r\nEND:VEVENT\r\n",
+      )
+    end
+  end
+
+  RSpec.describe CardSyntax do
+    it "round-trips URI attributes and vCard coordinates verbatim" do
+      data = "BEGIN:VCARD\r\nURL:http://example.com/a,b\r\n" \
+             "X-URI:http://example.com/c,d\r\n" \
+             "GEO:37.386013;-122.082932\r\nEND:VCARD\r\n"
+
+      expect(described_class.from_vobject(data).to_vobject).to eq(data)
+    end
+
+    it "does not decode text escapes in raw string attributes" do
+      data = "BEGIN:VCARD\r\nSOURCE:a\\,b;c\r\nEND:VCARD\r\n"
+      card = described_class.from_vobject(data)
+
+      expect(card.source).to eq('a\,b;c')
+      expect(card.to_vobject).to eq(data)
+    end
+  end
+
+  RSpec.describe Vcard, "property groups" do
+    it "preserves the group on a string property" do
+      data = "BEGIN:VCARD\r\nitem1.FN:Jane Doe\r\nEND:VCARD\r\n"
+
+      expect(described_class.from_vobject(data).to_vobject).to eq(data)
+    end
+
+    it "preserves independent groups on repeated property models" do
+      data = "BEGIN:VCARD\r\nitem1.TEL;TYPE=work:+1\r\n" \
+             "TEL;TYPE=home:+2\r\nItem3.TEL;TYPE=voice:+3\r\nEND:VCARD\r\n"
+      card = described_class.from_vobject(data)
+
+      expect(card.to_vobject).to eq(data)
+    end
+  end
+
+  class GroupedProperty < Lutaml::Model::Serializable
+    attribute :label, :string
+    attribute :value, :string
+
+    vobject do
+      type :property
+      property_root "X-PROP"
+      map_value to: :value
+      map_value to: :label, type: :property_group
+    end
+  end
+
+  class GroupedCard < Lutaml::Model::Serializable
+    attribute :property, GroupedProperty
+
+    vobject do
+      component_root "VCARD"
+      map_property "X-PROP", to: :property
+    end
+  end
+
+  RSpec.describe GroupedCard do
+    it "reads and writes an explicitly mapped group attribute" do
+      card = described_class.from_vobject(
+        "BEGIN:VCARD\r\nitem1.X-PROP:Example\r\nEND:VCARD\r\n",
+      )
+
+      expect(card.property.label).to eq("item1")
+      card.property.label = "item2"
+      expect(card.to_vobject).to eq(
+        "BEGIN:VCARD\r\nitem2.X-PROP:Example\r\nEND:VCARD\r\n",
+      )
+    end
+  end
+
   RSpec.describe VcardWithParts do
     let(:data) do
       "BEGIN:VCARD\r\n" \
@@ -848,6 +962,26 @@ module CustomVobjectAdapterSpec
 
     it "round-trips the component tree" do
       expect(described_class.from_vobject(data).to_vobject).to eq(data)
+    end
+
+    it "hydrates one model from the component tree emitted by as_vobject" do
+      card = described_class.from_vobject(data)
+      tree = described_class.as_vobject(card)
+
+      expect(described_class.of_vobject(tree)).to eq(card)
+    end
+
+    it "still hydrates a batch of component trees" do
+      cards = [described_class.from_vobject(data), described_class.new(note: "Other")]
+      trees = described_class.as_vobject(cards)
+
+      expect(described_class.of_vobject(trees)).to eq(cards)
+    end
+
+    it "selects the mapped root from a parsed component list" do
+      tree = Lutaml::Vobject::Parser.parse("BEGIN:VEVENT\r\nEND:VEVENT\r\n#{data}")
+
+      expect(described_class.of_vobject(tree).note).to eq("Hello")
     end
 
     it "returns the component tree from as_vobject" do
