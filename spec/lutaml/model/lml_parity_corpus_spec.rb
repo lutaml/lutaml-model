@@ -78,8 +78,21 @@ RSpec.describe LmlParityCorpus do
     expect(preferences).to eq(entry.fetch("expected_data").fetch("preferences"))
   end
 
+  it "replays portable hash and stream cases" do
+    by_format = cases.to_h { |entry| [entry.fetch("format"), entry] }
+    expect(by_format.fetch("lml").fetch("expected_data")).to include("material" => "clay")
+    expect(by_format.fetch("hash").fetch("expected_output")).to include("height" => 12.5)
+    expect(by_format.fetch("yamls").fetch("expected_data").map { |vase| vase.fetch("height") }).to eq([12.5, 4.25])
+    expect(by_format.fetch("jsonl").fetch("expected_data").map { |vase| vase.fetch("height") }).to eq([12.5, 4.25])
+  end
+
+  it "rejects an inventory format with neither a case nor a refusal" do
+    errors = described_class.validate_features(cases, index.fetch("refused"), ids + ["format.unclassified"])
+    expect(errors).to include("id" => "format.unclassified", "error" => "format has no case or refusal")
+  end
+
   it "pins formats, exact typed values and fixture refusals" do
-    expect(cases.map { |entry| entry.fetch("format") }.uniq).to contain_exactly("json", "xml", "yaml", "toml")
+    expect(cases.map { |entry| entry.fetch("format") }.uniq).to contain_exactly("json", "xml", "yaml", "toml", "hash", "jsonl", "yamls", "lml")
     expect(cases).to all(include("feature_id" => a_kind_of(String), "feature_ids" => a_kind_of(Array)))
     sample = cases.find { |entry| entry.fetch("id") == "sample-yaml" }
     expect(sample.fetch("expected_data")).to include(

@@ -3,6 +3,7 @@
 require "bigdecimal"
 require "pathname"
 require_relative "lml_conformance"
+require "lutaml/lml/format"
 require_relative "test_namespaces"
 require_relative "../fixtures/address"
 require_relative "../fixtures/ceramic"
@@ -13,6 +14,7 @@ require_relative "../fixtures/vase"
 module LmlParityCorpus
   PACKAGE = File.expand_path("../fixtures/lml_conformance/parity", __dir__)
   GENERATION = "parity-v1"
+  COMPARISONS = { "xml" => "xml_tree", "hash" => "data" }.freeze
   SOURCE_REVISION = "93248625632808726fa4a55e2c6bf051cb467faa"
   INVENTORY_REVISION = "ef775ef2bede33354163a5c10f99c9dbf1517d46"
 
@@ -47,6 +49,10 @@ module LmlParityCorpus
 
   def inputs
     vase_json = '{"height":12.5,"diameter":4.25,"material":"clay","manufacturer":"Studio"}'
+    vase_hash = { "height" => 12.5, "diameter" => 4.25, "material" => "clay", "manufacturer" => "Studio" }
+    vase_jsonl = "{\"height\":12.5}\n{\"height\":4.25}\n"
+    vase_yamls = "---\nheight: 12.5\n---\nheight: 4.25\n"
+    vase_lml = "instance Data {\n  height = 12.5\n  material = clay\n}"
     vase_toml = "height = 12.5\ndiameter = 4.25\nmaterial = \"clay\"\nmanufacturer = \"Studio\"\n"
     vase_xml = '<vase xmlns="https://example.com/vase/1.0" manufacturer="Studio"><height>12.5</height><diameter>4.25</diameter><material>clay</material></vase>'
     sample_yaml = <<~YAML
@@ -67,6 +73,10 @@ module LmlParityCorpus
     person_json = '{"birthdate":"1990-01-01","lastLogin":"2023-06-08T10:00:00+00:00","wakeupTime":"07:00:00","active":true}'
     [
       ["vase-json", Vase, "json", vase_json, %w[format.json type.float type.string]],
+      ["vase-hash", Vase, "hash", vase_hash, %w[format.hash format.key-value]],
+      ["vase-jsonl", Vase, "jsonl", vase_jsonl, %w[format.jsonl]],
+      ["vase-yamls", Vase, "yamls", vase_yamls, %w[format.yamls]],
+      ["vase-lml", Vase, "lml", vase_lml, %w[format.lml]],
       ["vase-toml", Vase, "toml", vase_toml, %w[format.toml]],
       ["vase-xml", Vase, "xml", vase_xml, %w[format.xml xml.namespaces]],
       ["sample-yaml", SampleModel, "yaml", sample_yaml, %w[format.yaml type.integer type.decimal type.hash collections]],
@@ -86,7 +96,18 @@ module LmlParityCorpus
         "detail" => "Portable declarations have collection bounds but no Ruby collection class." },
       { "feature_id" => "liquid", "reason" => "unsupported_format",
         "detail" => "LML bundles do not describe Liquid templates." },
-    ]
+    ] + format_refusals
+  end
+
+  def format_refusals
+    {
+      "format.jsonld" => "LML v2 cannot declare JSON-LD contexts and linked-data mappings.",
+      "format.yamlld" => "LML v2 cannot declare YAML-LD contexts and linked-data mappings.",
+      "format.rdf" => "LML v2 cannot declare RDF graph and predicate mappings.",
+      "format.turtle" => "Turtle needs RDF graph and predicate mappings, which LML v2 cannot declare.",
+    }.map do |id, detail|
+      { "feature_id" => id, "reason" => "unsupported_format", "detail" => detail }
+    end
   end
 
   def refusal(model, feature)
@@ -123,8 +144,15 @@ module LmlParityCorpus
   end
 
   def validate_features(cases, refused, ids)
-    cases.flat_map { |entry| feature_errors(entry.fetch("id"), entry.fetch("feature_ids"), ids) } +
-      refused.flat_map { |entry| feature_errors(entry.fetch("model_id", "refused"), [entry.fetch("feature_id")], ids) }
+    errors = cases.flat_map do |entry|
+      feature_errors(entry.fetch("id"), entry.fetch("feature_ids"), ids)
+    end
+    refused.each do |entry|
+      errors.concat(feature_errors(entry.fetch("model_id", "refused"), [entry.fetch("feature_id")], ids))
+    end
+    covered = cases.flat_map { |entry| entry.fetch("feature_ids") } + refused.map { |entry| entry.fetch("feature_id") }
+    missing = ids.select { |id| id.start_with?("format.") } - covered
+    errors + missing.map { |id| { "id" => id, "error" => "format has no case or refusal" } }
   end
 
   def feature_errors(case_id, tags, ids)
@@ -158,14 +186,35 @@ module LmlParityCorpus
 
   def execute(entry, model)
     format = entry.fetch("format")
+    if %w[jsonl yamls].include?(format)
+      return execute_stream(entry, model, format)
+    end
+
     record = model.public_send("from_#{format}", entry.fetch("input"))
     { "data" => neutral(record), "output" => record.public_send("to_#{format}") }
+  end
+
+  # These streams frame the same key/value records as the fixture's
+  # exported JSON and YAML mappings. Hash supplies their shared model mapping.
+  def execute_stream(entry, model, format)
+    adapter = Lutaml::Model::Config.adapter_for(format.to_sym)
+    records = adapter.parse(entry.fetch("input")).map { |document| model.from_hash(document) }
+    output = adapter.new(records.map(&:to_hash)).public_send("to_#{format}")
+    { "data" => neutral(records), "output" => output }
+  end
+
+  def compare(entry, result)
+    return LmlConformance.compare(entry, result) unless entry.fetch("format") == "hash"
+    return "typed data mismatch" unless result.fetch("data") == entry.fetch("expected_data")
+    return "output mismatch" unless result.fetch("output") == entry.fetch("expected_output")
+
+    nil
   end
 
   def definitions(checksum)
     inputs.map do |id, model, format, input, features|
       { "id" => id, "model_id" => "#{model.name}@default", "lml_checksum" => checksum,
-        "format" => format, "input" => input, "comparison" => format == "xml" ? "xml_tree" : "bytes",
+        "format" => format, "input" => input, "comparison" => COMPARISONS.fetch(format, "bytes"),
         "wire_profile" => LmlConformance::NATIVE_PROFILE, "feature_ids" => features,
         "feature_id" => features.first }
     end
@@ -233,7 +282,7 @@ module LmlParityCorpus
                   "duplicate case"
                 else
                   executed << id
-                  LmlConformance.compare(entry, execute(entry, model_for(entry, declaration)))
+                  compare(entry, execute(entry, model_for(entry, declaration)))
                 end
         errors << { "id" => id, "error" => error } if error
       end
