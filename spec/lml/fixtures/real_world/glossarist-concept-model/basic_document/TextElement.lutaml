@@ -1,0 +1,5 @@
+class TextElement <<BasicDocument>> {
+  definition {
+    Inline text element.
+  }
+}

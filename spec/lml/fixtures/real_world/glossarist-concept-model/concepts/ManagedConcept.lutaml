@@ -1,0 +1,30 @@
+class ManagedConcept {
+  definition {
+    A managed term, including its relations with other terms.
+  }
+  +related: RelatedConcept [0..*] {
+    definition {
+      Terms related to the term.
+    }
+  }
+  +status: ConceptStatus {
+    definition {
+      The normative status of the term.
+    }
+  }
+  +dates: ConceptDate [0..*] {
+    definition {
+      Dates in the lifecycle of the management of the term.
+    }
+  }
+  +sources: ConceptSource [0..*] {
+    definition {
+      Zero or more bibliographical sources for the term. 
+    }
+  }
+  +localizedConcepts: LocalizedConcept [0..1] {
+    definition {
+      Localisations of the term to different languages.
+    }
+  }
+}

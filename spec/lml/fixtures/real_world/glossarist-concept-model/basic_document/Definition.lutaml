@@ -1,0 +1,5 @@
+class Definition <<BasicDocument>> {
+  definition {
+    Definition of a term.
+  }
+}
