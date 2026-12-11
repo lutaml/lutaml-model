@@ -114,6 +114,14 @@ RSpec.describe Lutaml::Vformat do
     expect(card.to_vformat.b).to eq(sample.b)
   end
 
+  it "preserves the original vCard bytes through a Marshal round trip" do
+    card = card_class.from_vformat(sample)
+    restored = Marshal.load(Marshal.dump(card))
+
+    expect(restored.full_name).to eq(card.full_name)
+    expect(restored.to_vformat.b).to eq(sample.b)
+  end
+
   it "serializes newly constructed models and reflects edits" do
     card = card_class.new(full_name: "Smith, Jane", phones: [
                             VformatRoundTripSpec::Telephone.new(value: "tel:123;ext=4", types: ["work"]),

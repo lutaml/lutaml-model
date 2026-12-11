@@ -16,8 +16,9 @@ module Lutaml
         if data.is_a?(Document) && data.source
           # Compare fresh wire data on output: in-place edits to strings,
           # collections and nested models must invalidate source reuse too.
+          snapshot = [mapping_signature(mapping), write_object(instance, mapping)]
           instance.instance_variable_set(:@lutaml_vformat_source,
-                                         [mapping, Lutaml::Model::Utils.deep_dup(write_object(instance, mapping)), data])
+                                         [*Lutaml::Model::Utils.deep_dup(snapshot), data])
         end
         instance
       end
@@ -27,12 +28,23 @@ module Lutaml
         mapping.finalize(context)
         object = write_object(model, mapping)
         source = model.instance_variable_get(:@lutaml_vformat_source)
-        return source.last if source && source[0].equal?(mapping) && source[1] == object
+        if source && source[1] == object && source[0] == mapping_signature(mapping)
+          return source.last
+        end
 
         Document.new([object])
       end
 
       private
+
+      # Record only the settings this transformer uses. The mapping itself
+      # holds runtime state that cannot be serialized with the model.
+      def mapping_signature(mapping)
+        rules = mapping.mappings.map do |rule|
+          [rule.name, rule.to, rule.type, rule.options.fetch(:value_type, :text)]
+        end
+        [mapping.root_name, mapping.element_type, mapping.field_set&.fetch(:count), rules]
+      end
 
       def read_object(object, mapping, options)
         instance = options[:instance] || build_instance
