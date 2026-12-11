@@ -21,6 +21,7 @@ module Lutaml
         "reference_circularity" => "validation/LML-V08",
         "pattern_conformity" => "validation/LML-V09",
         "pattern_compiles" => "validation/LML-V10",
+        "grammar_declarations" => "validation/LML-V11",
       }.freeze
 
       PRIMITIVE_CONFORMITY = {
@@ -94,7 +95,8 @@ module Lutaml
         unique_name_violations +
           unique_attribute_violations +
           instance_violations +
-          circular_reference_violations
+          circular_reference_violations +
+          grammar_declaration_violations
       end
 
       # RS 3001 scopes definitions to packages: uniqueness is per scope
@@ -156,6 +158,43 @@ module Lutaml
               position: definitions.find { |definition| definition.name.to_s == name }&.source_position,
             )
           end
+        end
+      end
+
+      # Rung 6: a `grammar` block names a lens. Names are unique (they
+      # become format names), a source must be declared, and every
+      # `rule <r> -> <Class>` names a class the document defines.
+      def grammar_declaration_violations
+        declarations = Array(@document.grammars)
+        declarations.flat_map do |grammar|
+          name = grammar.name.to_s
+          violations = grammar.rule_bindings.filter_map do |rule, klass|
+            next if type_definitions.key?(klass)
+
+            Violation.new(
+              rule: "grammar_declarations",
+              message: "grammar '#{name}': rule '#{rule}' binds unknown class '#{klass}'",
+              position: grammar.source_position,
+            )
+          end
+          if grammar.source.to_s.empty?
+            violations.unshift(
+              Violation.new(
+                rule: "grammar_declarations",
+                message: "grammar '#{name}' declares no source",
+                position: grammar.source_position,
+              ),
+            )
+          end
+          violations
+        end + declarations.map { |grammar| grammar.name.to_s }.tally.filter_map do |name, count|
+          next if count == 1
+
+          Violation.new(
+            rule: "grammar_declarations",
+            message: "grammar '#{name}' is declared #{count} times",
+            position: declarations.find { |grammar| grammar.name.to_s == name }&.source_position,
+          )
         end
       end
 

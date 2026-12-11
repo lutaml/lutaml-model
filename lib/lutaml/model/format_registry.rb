@@ -21,10 +21,13 @@ module Lutaml
         # @param key_value [Boolean] whether this is a key-value format
         # @param error_types [Array<String, Class>] error types for this format
         # @param adapter_options [Hash, nil] { available: [...], default: :name }
+        # @param lml_export [Boolean] whether LML exports project this format
+        #   (a format the v2 contract cannot express yet — a grammar lens —
+        #   declares false)
         def register(format, mapping_class:, adapter_class:, transformer:,
                      adapter_loader: nil, castable_type: nil, key_value: nil,
                      rdf: nil, error_types: nil, adapter_options: nil,
-                     stream_methods: false)
+                     stream_methods: false, lml_export: true)
           validate_registration!(format, mapping_class, transformer)
 
           registered_formats[format] = {
@@ -37,6 +40,7 @@ module Lutaml
             rdf: rdf,
             error_types: error_types,
             adapter_options: adapter_options,
+            lml_export: lml_export,
             registered_at: Time.now,
           }
 
@@ -74,6 +78,15 @@ module Lutaml
 
         def registered?(format)
           registered_formats.key?(format)
+        end
+
+        # Whether LML exports project this format. Wire and derived
+        # formats are projected; a format the v2 contract cannot express
+        # yet registers with lml_export: false, so binding one never
+        # changes another model's export.
+        def lml_export?(format)
+          entry = registered_formats[format]
+          entry.nil? || entry.fetch(:lml_export, true)
         end
 
         def mappings_class_for(format)

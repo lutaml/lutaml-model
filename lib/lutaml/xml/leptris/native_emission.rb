@@ -1184,6 +1184,7 @@ module Lutaml
               buf[len][:plan_index] = plan_index
               buf[len][:row_index] = row_index
               buf[len][:name] = name
+              value = PlanSerializer.attribute_list_value(value, rule)
               buf[len][:value] = attr.serialize(value, :xml, register).to_s
               len += 1
             end
@@ -1214,6 +1215,7 @@ module Lutaml
               buf[len][:plan_index] = plan_index
               buf[len][:row_index] = row_index
               buf[len][:name] = name
+              value = PlanSerializer.attribute_list_value(value, rule)
               buf[len][:value] = attr.serialize(value, :xml, register).to_s
               len += 1
             end

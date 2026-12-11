@@ -45,4 +45,20 @@ RSpec.describe "polymorphic collection with scalar members" do
 
     expect(single.new(content: "plain").to_json).to eq('{"content":"plain"}')
   end
+
+  # The load-side twin (#1292): a hash item without a class-map
+  # discriminator resolves through the list's sole model member instead
+  # of building the abstract base.
+  it "loads model members of a mixed collection as the declared member" do
+    loaded = holder.from_json('{"content":["mixed",{"text":"e"}]}')
+
+    expect(loaded.content.map(&:class)).to eq([String, member_model])
+    expect(loaded.content.last.text).to eq("e")
+  end
+
+  it "round-trips the mixed collection" do
+    loaded = holder.from_json('{"content":["mixed",{"text":"e"}]}')
+
+    expect(loaded.to_json).to eq('{"content":["mixed",{"text":"e"}]}')
+  end
 end
