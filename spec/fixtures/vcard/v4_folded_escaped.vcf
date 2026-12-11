@@ -1,0 +1,14 @@
+BEGIN:VCARD
+VERSION:4.0
+FN:Ana Example\, PhD
+N:Example\, Sr.;Ana;Maria\;M;Dr.;PhD\, FRS
+NOTE:Contains a comma\, a semicolon\; a backslash \\ and a newline\nin one 
+ value.
+NOTE:This note is deliberately long so that it must be folded across severa
+ l content lines, as RFC 6350 section 3.2 requires lines longer than 75 oct
+ ets to be folded.
+ADR;LABEL="1 Example Way\nSuite 2\, Floor 3; Springfield":;;1 Example Way;S
+ pringfield;IL;62701;USA
+PHOTO;VALUE=uri:http://example.com/photos/ana-with-a-rather-long-file-name-
+ for-folding.jpg
+END:VCARD

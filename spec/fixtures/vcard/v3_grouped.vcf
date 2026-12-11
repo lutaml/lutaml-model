@@ -1,0 +1,11 @@
+BEGIN:VCARD
+VERSION:3.0
+FN:Grouped Example
+N:Example;Grouped;;;
+item1.TEL;TYPE=pref:+1-555-0100
+item1.X-ABLABEL:Main line
+item2.EMAIL;TYPE=INTERNET:grouped@example.com
+item2.X-ABLABEL:Work
+item3.URL:http://example.com/grouped
+item3.X-ABLABEL:Homepage
+END:VCARD
