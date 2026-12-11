@@ -40,6 +40,11 @@ module Lutaml
       # are deliberately default-less: nil means "absent".
       attribute :instance, "Lutaml::Lml::Instance"
       attribute :requires, :string, collection: true, default: -> { [] }
+      # `include <path>` directives (lutaml/lutaml#1482): parsed by the
+      # grammar, resolved against the declaring document by the
+      # IncludeResolver — a declaration splice, not pre-parse line
+      # magic. Consumed (cleared) at resolution.
+      attribute :include_paths, :string, collection: true, default: -> { [] }
       attribute :instances, "Lutaml::Lml::InstanceCollection"
 
       # Repeated `instances` blocks accumulate (issue #17): instances,
@@ -65,6 +70,7 @@ module Lutaml
         @instances.exports.concat(incoming.exports)
         @instances.collections.concat(incoming.collections)
       end
+      attribute :grammars, "Lutaml::Lml::GrammarDeclaration", collection: true, default: -> { [] }
       attribute :view_imports, "Lutaml::Lml::ViewImport", collection: true, default: -> { [] }
       attribute :show_filter, "Lutaml::Lml::ViewFilter"
       attribute :hide_filter, "Lutaml::Lml::ViewFilter"

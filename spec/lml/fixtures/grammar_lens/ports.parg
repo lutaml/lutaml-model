@@ -1,0 +1,18 @@
+## A declared cast: the binding layer converts the digits to an
+## Integer before the model sees them (the grammar author's choice;
+## uncast leaves stay text).
+grammar PortBound version "1.0.0" edition 2 {
+  digit = 1*%x30-39 as port
+  main = digit
+
+  bindings main {
+    port -> port (integer)
+  }
+
+  entry main: main
+
+  test main {
+    example "8080" { port: 8080 }
+    reject "x"
+  }
+}

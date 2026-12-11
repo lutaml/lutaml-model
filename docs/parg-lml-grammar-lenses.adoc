@@ -1,0 +1,268 @@
+= PARG ⇄ LML — the grammar block: the design record (v1-v4)
+
+The design history behind the grammar-defined lenses (issues
+https://github.com/lutaml/lutaml/issues/1437[#1437] (umbrella and plan
+of record), https://github.com/lutaml/lutaml/issues/1438[#1438],
+https://github.com/lutaml/lutaml/issues/1439[#1439],
+https://github.com/lutaml/lutaml/issues/1440[#1440]). Kept verbatim
+from the working design so the decisions and their reasons stay
+readable: v4 is current, v2 and v3 are historical, v1 is kept for the
+record.
+
+== v4: the block keyword is `grammar` (2026-12-11)
+
+v4 supersedes the NAMING only. Everything in v2 — the pivot, the
+gates, the phases, the comparison — and the v3 grounding stand.
+
+No coined keyword. Grounded: `Lutaml::Lml::Grammar` already exists
+(`lib/lutaml/lml.rb`) and already IS parsanol — it requires parsanol,
+parses `grammar/lml.parg` via `Parsanol::PARG`, and prefers the packed
+artifact (~4 ms vs ~500 ms compile). LML's own language grammar is a
+PARG grammar today, and every fleet `.parg` opens with the literal
+keyword `grammar`. The vocabulary word was never missing — it just was
+not surfaced as syntax yet.
+
+[source,lml]
+----
+grammar toml {
+  source  "grammars/toml.parg"   # or inline PARG rules — the
+  root    document               # single-file story; includes
+  rule    keyval → Pair          # compose per the N-files rule
+}
+----
+
+* Per-attribute captures stay in the `.parg`, where the shipped
+  bindings layer lives (`parg/bindings.rs` + the checksummed
+  parg-bindings artifact). The `grammar` block carries only the join:
+  source, root, rule→class.
+* Engineering is name-free: the adapter is a lutaml-model feature (LML
+  + its existing Grammar module) fed by `Parsanol::PARG::Bindings`. No
+  new gem, no new namespace.
+* Launch-dress (optional, parked): Keramo / Forna — RDAP-verified
+  2026-12-11: keramo.net/.io/.dev and forna.org/.io/.dev free; exact
+  .coms long held (keramo.com, Infomaniak, since 1997; forna.com,
+  Dynadot portfolio, since 2006). The motto _in fornace coctum
+  promissum_ stays available as the launch tagline.
+* Retired: **Loom** (owner, 2026-12-09), **Kiln** (owner, 2026-12-11 —
+  reading friction).
+
+== v2 (historical): the architecture and the pivot (2026-12-09)
+
+=== The v1 critique (what was wrong with the first proposal)
+
+. **Coercion in the walker.** `leaf value → attribute value: Integer`
+   implied text→Integer conversion inside the walker — cross-runtime
+   canonicalization drift (leading zeros, decimal forms, dates) would
+   have broken the byte-identical checksum gate at its foundation.
+. **Wrong tree for the spike.** Phase 1 proposed a Ruby walker over
+   the Ruby runtime's parslet-shaped values — which carry neither the
+   rule names nor the spans. The named-tree source of truth is the
+   engine's edition-v2 output: the walker is Rust-first, behind the C
+   ABI every runtime already has.
+. **The parsanol moat was absent.** Nothing in v1 used incremental
+   parsing — the framework's own headline. The binding layer is the
+   fast path's payoff: live model updates on keystroke edits.
+. **The pivot was unnamed and unpinned.** "The neutral hash" had no
+   canonical form, no version, no checksum substrate. The hard part of
+   cross-runtime identity IS the canonical form.
+. **The error contract was an open question.** For a launch, parse +
+   validation failures with spans are first-class, not an appendix.
+. **Round-trip was a gate, not a capability.** The 2027 differentiator
+   is the reverse direction as a feature: provenance-preserving
+   documents you can EDIT through the model.
+
+=== The architecture
+
+[source]
+----
+doc.myformat
+  | 1. parse — parsanol, one sealed artifact, five runtimes
+  v
+edition-v2 tree (named rules + spans)
+  | 2. SHAPE — the walker: nests, names, orders. Text stays text.
+  v
+the value tree — canonical, text-valued, shaped like the model
+  | 3. materialize — lutaml-model: types, patterns, collections
+  v
+model objects — the accessor: typed attributes, errors with spans
+  | 4. export — lutaml-model: XML, YAML, JSON, ...
+  v
+documents — round-trippable; (v2) comment/trivia-preserving
+----
+
+=== The pivot: the value tree (the contract that makes it SOTA)
+
+The walker's output is the **value tree**: a plain, text-valued,
+shaped document.
+
+* **Text-valued scalars.** Every leaf enters the tree as its exact
+  source text — `"007"` stays `"007"`, `1.50` stays `"1.50"`, dates
+  stay as written. The walker performs ZERO coercion: no number
+  parsing, no date parsing, no trimming, no case folding.
+  Byte-identical trees across five runtimes become TRIVIAL — there is
+  nothing to drift.
+* **Typed at the boundary.** The LML attribute declarations (Integer,
+  Decimal, Date, Boolean, pattern) are applied by lutaml-model's
+  materializer — the one place conversion happens, in the one language
+  that owns validation, with its existing rejection machinery.
+* **Canonical form: RFC 8785 (JCS).** The value tree serializes to
+  canonical JSON (sorted keys, no whitespace, UTF-8, pinned number
+  forms — text-valued scalars make this trivially exact). The checksum
+  is `sha256(JCS(value tree))`.
+* **Versioned.** The tree carries a version envelope; the schema is
+  validated on the lutaml-model side (RejectedError, never rewrite —
+  their own rule).
+* **The error tree.** Materialization collects every violation as
+  `{attribute, rule, span {offset line column}, expected, got}` —
+  partial materialization is the default (fail-fast is a flag). One
+  failure report covers parse + validation, with real offsets.
+
+=== Composition: one language, N files (the owner's constraint)
+
+Simple models: one file, zero ceremony. Complex models: **semantic
+includes** — `include "path"` resolves into one document tree BEFORE
+the canonical form, so the checksum covers the RESOLVED document and
+reorganizing files across a complex model is a pure refactor (the
+checksum does not move). Flat namespace with collision errors
+(RejectedError, never a silent override); cycles rejected at resolve
+time; the artifact carries a per-file sha256 manifest for provenance.
+The grammar participates: inline rules for small models,
+`source "x.parg"` for the fleet's existing sources, includes merging
+rule sets — so a format family is a DIRECTORY. Resolution is the
+first stage: the file set goes in, one resolved design comes out, and
+everything downstream sees only the resolved form.
+
+=== The binding vocabulary (v1 — six forms, complete)
+
+* The grammar's `as` annotations are the branch discriminators — they
+  already exist in every fleet grammar.
+* Repetitions map to `collection` attributes with no declaration;
+  separator children (`,` ...) are skipped like trivia by default.
+* A rule with no binding passes its single meaningful child through
+  (the common wrapper case needs no declaration).
+
+=== The 2027 differentiators
+
+. **Live models.** The walker runs on the incremental tier: edit a
+   150 KB document, the changed subtree re-shapes in microseconds, the
+   model re-materializes the delta, the model is current on every
+   keystroke. The LSP story falls out: the model IS the document's
+   live view, with validation errors carrying real offsets. No
+   competing framework offers this, because none of them has an
+   incremental parser under the model layer.
+. **Constrained decoding, same source.** `parg/export.rs` already
+   lowers the artifact to XGrammar/llguidance EBNF. One grammar:
+   parses user input, validates it, serializes it, AND constrains the
+   LLM that generates it.
+. **Normative export.** The same artifact emits the checksum-pinned
+   EBNF/ABNF spec text (deterministic, doc-comment carrying).
+. **The registry.** Documents are detected and parsed by declaration —
+   a universal document front-end.
+. **(v2) Lossless editing.** The value tree grows a `_source`
+   envelope (spans + skipped trivia), turning it into a lightweight
+   concrete tree: edit through the model, keep the comments.
+
+=== Security and limits (launch table stakes)
+
+Parsanol's parsing is linear. The framework adds the declared bounds:
+input size, value-tree depth, collection lengths (LML attribute
+bounds), recursion caps in the walker — declared in the block,
+enforced before materialization, so an untrusted document cannot blow
+the model layer.
+
+=== The gates
+
+. **Canonical gate** — sha256(JCS(value tree)) identical across rust,
+   ruby, python, typescript, wasm for the same input corpus. THE
+   conformance proof.
+. **Round-trip gate** — export → import → deep-equal models.
+. **Grammar gate** — export → re-parse → the same shape (catches
+   mappings that emit ungrammatical text).
+. **(v2) Fidelity gate** — edit-and-reexport preserves every comment
+   and span.
+
+=== Phases (v2, revised — Rust first)
+
+. The walker in parsanol-rs over the engine's edition-v2 trees; value
+   trees → JCS checksums; Ruby consumes via lutaml-model
+   materialization + export. Deliverable: the round-trip + canonical
+   gates green, the neutral-hash schema frozen.
+. The declaration: the block in LML v2; the walker reads the
+   declaration; the hand-binding migrates onto it (the migration diff
+   is the demo).
+. Every runtime: the walker exposed through the C ABI/wasm; ruby /
+   python / ts delegate; the five-runtime canonical suite runs as CI
+   on the corpus.
+. The fleet + the bang: one pubid hand-bridge migrates onto a binding;
+   the live-model LSP demo; the constrained-decoding demo; the
+   kaleidl spec page fed by normative export. Launch.
+
+=== The comparison (the launch page's table)
+
+[cols="1,1,1,1,1"]
+|===
+| | ANTLR-class | tree-sitter-class | JSON-Schema-class | this framework
+
+| grammar → parse | codegen | yes | — | sealed artifact, 5 runtimes
+| parse → model | generated visitors, per language | hand code, per language | — | one declaration, interpreted
+| validation | actions (host code) | — | data | data (LML), split from syntax
+| serializers | — | — | partially | inherited from lutaml-model
+| checksummed grammar↔model binding | — | — | — | yes
+| cross-runtime model identity | — | — | — | yes (canonical gate)
+| live model on edits | — | — | — | yes (the incremental tier)
+| LLM constrained decoding from the same grammar | — | — | — | yes
+|===
+
+=== Decision points
+
+. The name (resolved in v4: plain `grammar`; Loom and Kiln retired).
+. The value tree's canonical form: RFC 8785 JCS (adopted).
+. Phase 1's corpus (resolved: INI — the grammar with bindings today).
+. Lossless editing: v2 headline or deferred (open, owner's).
+
+== v3 (2026-12-09): the grounding — the binding layer already exists
+
+The v2 design reinvented a shipped wheel. The parg crate ALREADY has
+the complete binding layer:
+
+* `parg/bindings.rs` — the runtime: "applies an entry's artifact
+  bindings to a parsanol-shape parse tree, producing THE ATTRIBUTE MAP
+  THAT FILLS A DATA-MODEL CLASS" (capture collection → preprocessing →
+  type cast → path assignment), with Ruby-semantics casts and a
+  byte-parity fixture against `Parsanol::PARG::Bindings`
+  (`tests/parg_bindings.rs`).
+* `parg/bindings_artifact.rs` — a checksummed `parg-bindings` artifact
+  emitted per compiled grammar, per target.
+* The grammar sources declare their own binding/test sections.
+* The corpus gates replay those sections with zero failures.
+
+So the binding LANGUAGE, the runtime, the cross-language parity, and
+the checksummed-artifact packaging all exist. THE ACTUAL GAP is one
+adapter wide:
+
+[source]
+----
+apply_bindings(entry, shape)  ->  the attribute map
+    |                              |
+    |  (the missing adapter)       |
+    v                              v
+Lutaml::Model::Lml::Document  ->  materialize -> export
+----
+
+The revised phases: the adapter (ruby), the checksum harness (JCS
+across ruby + rust), the runtime matrix (rs/ruby in-process; py/ts
+through the wasm/C-ABI entry points), and the LML block shrinking to
+`source` + the rule→class mapping — the per-attribute captures stay in
+the .parg where they already live. The naming shrinks too: a thin join
+of two existing systems, not a new machine.
+
+== v1 (superseded): kept for the record
+
+The v1 design proposed the same flow with three flaws, corrected
+above: coercion lived in the walker (drift at the checksum's
+foundation); the spike walked the Ruby value tree (no names, no
+spans); and the incremental moat went unmentioned. The vocabulary was
+thinner (no branch/flatten/ordered forms), the pivot had no canonical
+form, the error contract was an appendix, and the launch
+differentiators (live models, constrained decoding, normative export,
+the registry, security bounds) were absent.

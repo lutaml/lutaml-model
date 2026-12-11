@@ -491,8 +491,10 @@ module Lutaml
           # Export per RESOLVED format, not per DSL block: the
           # key_value/rdf DSL fan one block out across the registered
           # formats, and each resolved format carries its own
-          # projection.
-          projected = @klass.mappings.keys.to_h { |format| [format.to_s, project_format(format)] }
+          # projection. A format registered lml_export: false is not a
+          # contract format at all (a grammar lens) and is not projected.
+          formats = @klass.mappings.keys.select { |format| Lutaml::Model::FormatRegistry.lml_export?(format) }
+          projected = formats.to_h { |format| [format.to_s, project_format(format)] }
           finish_mappings!(projected)
           projected
         end

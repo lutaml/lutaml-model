@@ -4,24 +4,29 @@ require "parsanol"
 
 module Lutaml
   module Lml
-    # Parse pipeline only: preprocess → parse → transform → process →
-    # build. View resolution and label enrichment are a separate,
-    # explicit post-parse step (ViewResolution) — file I/O for imports
-    # does not belong inside parsing.
+    # Parse pipeline only: preprocess (comment validation) → parse →
+    # transform → process → build → resolve includes. Include resolution
+    # is tree work on parsed documents (lutaml/lutaml#1482): the grammar
+    # owns the directive, the resolver owns the splice. View resolution
+    # and label enrichment are a separate, explicit post-parse step
+    # (ViewResolution) — file I/O for imports does not belong inside
+    # parsing.
     class Pipeline
-      def self.call(input)
-        new(input).call
+      def self.call(input, chain: [])
+        new(input, chain: chain).call
       end
 
-      def initialize(input)
+      def initialize(input, chain: [])
         @input = Source.wrap(input)
+        @chain = chain
       end
 
       def call
         data = Preprocessor.call(@input)
         hash = parse_raw(data)
         hash = DataProcessor.process(hash)
-        build_document(hash)
+        document = build_document(hash)
+        IncludeResolver.resolve(document, chain: @chain)
       end
 
       private
