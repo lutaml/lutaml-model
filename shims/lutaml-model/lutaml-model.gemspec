@@ -2,7 +2,7 @@
 
 Gem::Specification.new do |spec|
   spec.name = "lutaml-model"
-  spec.version = "0.9.0"
+  spec.version = "0.9.2"
   spec.authors = ["Ribose Inc."]
   spec.email = ["open.source@ribose.com"]
 

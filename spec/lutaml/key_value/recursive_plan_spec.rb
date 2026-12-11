@@ -139,6 +139,46 @@ RSpec.describe "recursive model graphs on the compiled KV plan" do
     expect(plan_for(RecursivePlanInner)).to be(false)
   end
 
+  it "compiles shared recursive descendants once per session" do
+    # Two edges to each descendant made construction exponential even
+    # though the cycle guard stopped recursion back to the root.
+    models = Array.new(8) { Class.new(Lutaml::Model::Serializable) }
+    models.each_with_index do |model, index|
+      stub_const("SharedRecursivePlan#{index}", model)
+      child = models[(index + 1) % models.size]
+      model.attribute :name, :string
+      model.attribute :left, child
+      model.attribute :right, child
+      model.key_value do
+        map "name", to: :name
+        map "left", to: :left
+        map "right", to: :right
+      end
+    end
+
+    builds = Hash.new(0)
+    allow(Lutaml::KeyValue::Transform).to receive(:build_kv_group_plan)
+      .and_wrap_original do |original, *args|
+        builds[args.first] += 1
+        original.call(*args)
+      end
+
+    doc = { "name" => "root", "left" => { "name" => "a" },
+            "right" => { "name" => "b" } }
+    node = models.first.from_hash(doc)
+    expect(node.left.name).to eq("a")
+    expect(node.right.name).to eq("b")
+    expect(node.left.lutaml_parent).to equal(node)
+    expect(builds).to eq(models.to_h { |model| [model, 1] })
+
+    models.each_with_index do |model, index|
+      plan = plan_for(model)
+      child_plan = plan_for(models[(index + 1) % models.size])
+      expect(row_for(plan, :left)[4]).to equal(child_plan)
+      expect(row_for(plan, :right)[4]).to equal(child_plan)
+    end
+  end
+
   it "hydrates a self-referencing tree past the VM stack depth" do
     node = RecursivePlanNode.from_hash(chain(10_000))
     depth = 0

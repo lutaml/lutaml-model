@@ -16635,6 +16635,126 @@ is created automatically on first use. Assign
 See link:docs/conversion_caching.adoc[Conversion caching] for activation
 rules, backend configuration, cache-key semantics, and limitations.
 
+[[vobject]]
+== Serialization: vObject (vCard, iCalendar)
+
+=== General
+
+The vObject format reads and writes the content-line text used by vCard
+(RFC 6350, RFC 2426) and iCalendar. It is optional: require it to register
+`:vobject`, which gives models a `vobject do ... end` block and
+`from_vobject` / `to_vobject`.
+
+[source,ruby]
+----
+require "lutaml/vobject"
+----
+
+The parser unfolds lines, upcases names and keeps groups and parameters,
+but leaves property values as raw text. The mapping
+layer decodes them:
+
+* `:string` values are unescaped (`\\`, `\,`, `\;`, `\n`) on read and
+  escaped on write.
+* Structured values are split into fields at unescaped `;`. A field mapped
+  to a collection attribute is split again at unescaped `,`.
+* Any other value type gets the raw text through its `from_vobject` and
+  writes back through `to_vobject`.
+* Parameter values are cast to the attribute type; a collection attribute
+  takes every value of the parameter.
+
+`Lutaml::Vobject::TextValue.escape` / `.unescape` are available for code
+that handles raw values directly.
+
+=== Component models
+
+A component model (`BEGIN:VCARD` ... `END:VCARD`) declares
+`type :component` and `component_root`, then one rule per property or
+nested component:
+
+`map_property NAME, to: :attr`:: each `NAME` property sets `attr`. A
+collection attribute takes every occurrence; otherwise the first one is
+used. Pass `type: :structured` when the attribute's model splits the value
+into fields.
+`map_component NAME, to: :attr`:: each nested `BEGIN:NAME` component
+builds the attribute's (component) model.
+
+=== Property models
+
+A property whose parameters or structured value need their own attributes
+is a model with `type :property` and `property_root`:
+
+`map_value to: :attr`:: the whole property value.
+`map_parameter NAME, to: :attr`:: the `NAME` parameter.
+`map_field_set count:, item_type:` and `map_field INDEX, to: :attr`:: the
+fields of a structured value such as `N` or `ADR`. `map_field_set` comes
+first.
+
+=== Example
+
+[source,ruby]
+----
+require "lutaml/vobject"
+
+class Tel < Lutaml::Model::Serializable
+  attribute :value, :string
+  attribute :type, :string, collection: true
+
+  vobject do
+    type :property
+    property_root "TEL"
+    map_parameter "TYPE", to: :type
+    map_value to: :value
+  end
+end
+
+class Name < Lutaml::Model::Serializable
+  attribute :family, :string
+  attribute :given, :string, collection: true
+
+  vobject do
+    type :property
+    property_root "N"
+    map_field_set count: 5, item_type: :list
+    map_field 0, to: :family
+    map_field 1, to: :given
+  end
+end
+
+class Card < Lutaml::Model::Serializable
+  attribute :version, :string
+  attribute :fn, :string
+  attribute :n, Name
+  attribute :tel, Tel, collection: true
+
+  vobject do
+    type :component
+    component_root "VCARD"
+    map_property "VERSION", to: :version
+    map_property "FN", to: :fn
+    map_property "N", to: :n, type: :structured
+    map_property "TEL", to: :tel
+  end
+end
+
+card = Card.from_vobject(<<~VCARD)
+  BEGIN:VCARD
+  VERSION:4.0
+  FN:Jane Doe
+  N:Doe;Jane,Ann;;;
+  TEL;TYPE=work,voice:tel:+1-555-555-0100
+  END:VCARD
+VCARD
+
+card.n.given        # => ["Jane", "Ann"]
+card.tel.first.type # => ["work", "voice"]
+card.to_vobject     # => CRLF content lines, folded at 75 octets
+----
+
+`Card.as_vobject(card)` returns the component tree (arrays of
+`{ name:, entries: }` components and `{ name:, group:, params:, value: }`
+properties) without writing text.
+
 [[custom-adapters]]
 == Custom serialization adapters
 

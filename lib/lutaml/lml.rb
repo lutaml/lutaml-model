@@ -69,6 +69,7 @@ module Lutaml
     autoload :Parser, "lutaml/lml/parser"
     autoload :Pipeline, "lutaml/lml/pipeline"
     autoload :Preprocessor, "lutaml/lml/preprocessor"
+    autoload :IncludeResolver, "lutaml/lml/include_resolver"
     autoload :Source, "lutaml/lml/source"
     autoload :Transform, "lutaml/lml/transform"
     autoload :DataProcessor, "lutaml/lml/data_processor"
@@ -105,6 +106,7 @@ module Lutaml
     autoload :Document, "lutaml/lml/models/document"
     autoload :Enum, "lutaml/lml/models/enum"
     autoload :Fidelity, "lutaml/lml/models/fidelity"
+    autoload :GrammarDeclaration, "lutaml/lml/models/grammar_declaration"
     autoload :Group, "lutaml/lml/models/group"
     autoload :Instance, "lutaml/lml/models/instance"
     autoload :InstanceCollection, "lutaml/lml/models/instance_collection"
@@ -130,6 +132,7 @@ module Lutaml
 
     # Namespaces with their own autoloads
     autoload :Grammar, "lutaml/lml/grammar"
+    autoload :GrammarLens, "lutaml/lml/grammar_lens"
     autoload :Format, "lutaml/lml/format"
     autoload :Types, "lutaml/lml/types"
   end

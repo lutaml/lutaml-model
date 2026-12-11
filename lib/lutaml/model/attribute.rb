@@ -730,6 +730,18 @@ module Lutaml
           # Serializable element types.
           return value if self.class.native_value_types.include?(resolved_type)
 
+          # A polymorphic list whose declared type is the abstract base
+          # (Lutaml::Model::Serializable) admits exactly one model
+          # member per declaration in this contract: a Hash document
+          # without a discriminator builds that member, not the base
+          # (#1292 — the collection lane stores mixed scalar/model
+          # members under a base-typed attribute and every model item
+          # came back as an empty base instance).
+          if resolved_type == Lutaml::Model::Serializable
+            member = polymorphic_model_member(register)
+            return member.new(value) if member
+          end
+
           return resolved_type.new(value)
         end
 
@@ -760,6 +772,20 @@ module Lutaml
 
       def hash_type?
         type == Lutaml::Model::Type::Hash
+      end
+
+      # The sole model member of the polymorphic list, when the list
+      # declares exactly one Serializable class — the unambiguous
+      # discriminator for a Hash document under an abstract base type
+      # (#1292). Lists with zero or several model members stay
+      # ambiguous: the caller keeps the declared-type construction.
+      def polymorphic_model_member(register = nil)
+        return nil unless has_polymorphic_list?
+
+        model_members = Array(polymorphic_members(register)).select do |member|
+          member.is_a?(Class) && member < Lutaml::Model::Serialize
+        end
+        model_members.one? ? model_members.first : nil
       end
 
       # The attribute's polymorphic list with its type names resolved:
@@ -1293,6 +1319,16 @@ instance_object = nil)
         end
 
         klass = resolve_polymorphic_class(resolved_type, value, options, register)
+        # A hash document without a class-map discriminator under a
+        # polymorphic list declaring exactly one model member builds
+        # that member, not the abstract base (#1292 — the load-side
+        # twin of the serialization fix; the collection lane stores
+        # mixed scalar/model members under a base-typed attribute and
+        # every model item came back as an empty base instance).
+        if klass == resolved_type && resolved_type == Lutaml::Model::Serializable &&
+            value.is_a?(::Hash)
+          klass = polymorphic_model_member(register) || klass
+        end
         # A scalar handed to a mapped-model attribute crashed
         # apply_mappings with an internal NoMethodError (key? on
         # String, #978). A type declaring its own .cast owns scalar

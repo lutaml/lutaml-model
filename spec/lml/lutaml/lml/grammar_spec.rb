@@ -486,7 +486,7 @@ RSpec.describe "LML Grammar" do
     let(:core_keywords) do
       %w[
         abstract attribute caption class data_type diagram enum fontname
-        interface owner owner_type member member_type primitive title view
+        grammar interface owner owner_type member member_type primitive title view
       ].freeze
     end
 

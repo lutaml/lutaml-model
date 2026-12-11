@@ -31,6 +31,7 @@ module Lutaml
           attribute :assert, :assert, collection: true,
                                       initialize_empty: true
           attribute :open_content, :open_content
+          attribute :default_attributes_apply, :boolean
           attribute :attribute, :attribute, collection: true,
                                             initialize_empty: true
           attribute :attribute_group, :attribute_group, collection: true,
@@ -49,6 +50,7 @@ module Lutaml
             map_attribute :block, to: :block
             map_attribute :mixed, to: :mixed
             map_attribute :abstract, to: :abstract
+            map_attribute :defaultAttributesApply, to: :default_attributes_apply
             map_element :all, to: :all
             map_element :group, to: :group
             map_element :choice, to: :choice
