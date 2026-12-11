@@ -25,7 +25,7 @@ grammar Lml version "1.0.0" edition 2 {
   glue kw_abstract_sp kw_artifact_sp kw_association_sp kw_attribute_sp kw_caption_sp
   glue kw_class_sp kw_collection_sp kw_condition_sp kw_data_type_sp kw_definition_sp
   glue kw_derive_sp kw_element_sp kw_enum_sp kw_fontname_sp kw_format_sp kw_grammar_sp kw_hide_sp
-  glue kw_import_sp kw_instance_sp kw_isa_sp kw_lml_sp kw_map_attribute_sp kw_map_content_sp
+  glue kw_include_sp kw_import_sp kw_instance_sp kw_isa_sp kw_lml_sp kw_map_attribute_sp kw_map_content_sp
   glue kw_map_element_sp kw_map_key_sp kw_map_sp kw_map_value_sp kw_mapping_sp kw_member_sp
   glue kw_member_type_sp kw_namespace_sp kw_owner_sp kw_owner_type_sp kw_package_sp
   glue kw_pattern_sp kw_prefix_sp kw_primitive_sp kw_require_sp kw_show_sp
@@ -67,6 +67,7 @@ grammar Lml version "1.0.0" edition 2 {
   atomic kw_format_sp = "format" 1*" "
   atomic kw_grammar_sp = "grammar" 1*" "
   atomic kw_hide_sp = "hide" 1*" "
+  atomic kw_include_sp = "include" 1*" "
   atomic kw_import_sp = "import" 1*" "
   atomic kw_instance_sp = "instance" 1*" "
   atomic kw_isa_sp = "isa" 1*" "
@@ -102,6 +103,7 @@ grammar Lml version "1.0.0" edition 2 {
   any_char = %x00-10FFFF
   # [^\s\n\r] — regex \s covers space, tab, CR, LF, VT, FF
   atomic nonspace = !" " !%x09 !%x0A !%x0B !%x0C !%x0D any_char
+  atomic path_run = 1*( nonspace )
   quote = %x22 / %x27
   newline = %x0D / %x0A
 
@@ -301,7 +303,7 @@ grammar Lml version "1.0.0" edition 2 {
 
   package_body = "{" [ whitespace ] ( *( diagram_inner_definition ) ) as members "}"
   package_definition = ( [ whitespace ] [ element_visibility ] kw_package_sp class_name as name package_body [ whitespace ] ) as packages
-  diagram_inner_definitions = namespace_definition / mapping_definition / ( class_definition ) as classes / ( enum_definition ) as enums / ( primitive_definition ) as primitives / ( data_type_definition ) as data_types / package_definition / title_definition / caption_definition / fontname_definition / ( association_definition ) as associations / comment_definition / comment_multiline_definition
+  diagram_inner_definitions = namespace_definition / mapping_definition / ( class_definition ) as classes / ( enum_definition ) as enums / ( primitive_definition ) as primitives / ( data_type_definition ) as data_types / package_definition / title_definition / caption_definition / fontname_definition / ( association_definition ) as associations / include_path_stmt / comment_definition / comment_multiline_definition
   diagram_inner_definition = diagram_inner_definitions [ whitespace ]
   diagram_body = "{" [ whitespace ] ( *( diagram_inner_definition ) ) as members "}"
   diagram_definition = [ whitespace ] "diagram" class_name as name diagram_body [ whitespace ]
@@ -333,6 +335,13 @@ grammar Lml version "1.0.0" edition 2 {
   # ---- Requires ----
   require_stmt = [ whitespace ] kw_require_sp quoted_string as require [ whitespace ]
   require_block = ( *( require_stmt [ whitespace ] ) ) as requires
+
+  # ---- Includes ----
+  # `include <path>`: a parse-time splice. The path resolves against
+  # the declaring document (lutaml/lutaml#1482: a directive is a clean
+  # statement line — free text inside definition { } is definition_content,
+  # never an include).
+  include_path_stmt = [ whitespace ] kw_include_sp ( dq_path / sq_path / path_run ) as include_paths [ whitespace ]
 
   # ---- Instances ----
   instance = instance_named / keyword_instance / class_instance
@@ -372,9 +381,9 @@ grammar Lml version "1.0.0" edition 2 {
   grammar_definitions = ( grammar_definition ) as grammars
 
   # ---- Root (RS 3001: a document interleaves declarations) ----
-  diagram = [ lml_prologue ] [ require_block ] ( *( top_level_definition ) ) as members
+  diagram = [ lml_prologue ] [ require_block ] ( *( top_level_definition ) ) as members [ whitespace ]
 
-  top_level_definition = ( models / diagram_definitions / view_definitions / instances / instance / grammar_definitions / model_definitions ) [ whitespace ]
+  top_level_definition = ( models / diagram_definitions / view_definitions / instances / instance / grammar_definitions / model_definitions / include_path_stmt ) [ whitespace ]
 }
 
 entry diagram: diagram
