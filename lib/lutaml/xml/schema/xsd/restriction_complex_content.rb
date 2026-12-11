@@ -19,6 +19,7 @@ module Lutaml
                                             initialize_empty: true
           attribute :attribute_group, :attribute_group, collection: true,
                                                         initialize_empty: true
+          attribute :open_content, :open_content
 
           xml do
             element "restriction"
@@ -33,6 +34,7 @@ module Lutaml
             map_element :sequence, to: :sequence
             map_element :attribute, to: :attribute
             map_element :annotation, to: :annotation
+            map_element :openContent, to: :open_content
             map_element :assert, to: :assert
             map_element :anyAttribute, to: :any_attribute
             map_element :attributeGroup, to: :attribute_group
