@@ -283,6 +283,7 @@ require "#{__dir__}/hash_format/format"
 require "#{__dir__}/jsonl/format"
 require "#{__dir__}/yamls/format"
 require "#{__dir__}/xml/format"
+require "#{__dir__}/vformat"
 
 # Optional formats: require "lutaml/jsonld" or "lutaml/turtle" to enable.
 # These are not eagerly loaded because they depend on optional gems
