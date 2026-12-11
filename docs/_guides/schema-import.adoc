@@ -71,6 +71,36 @@ NOTE: There are two XSD-related features in lutaml-model:
 2. *XSD Schema Parsing* - Parse XSD schemas into Ruby objects for inspection
    and manipulation. See the <<xsd-parsing>> section below.
 
+=== Adding behavior to generated classes
+
+When loading a `Lutaml::Model::Schema::CompiledOutput`, pass `behaviors:` to
+`Lutaml::Model::Schema::ClassLoader.load` to prepend handwritten modules after
+all generated models have been registered:
+
+[source,ruby]
+----
+module EntryBehavior
+  def title
+    super.strip
+  end
+end
+
+Lutaml::Model::Schema::ClassLoader.load(
+  compiled_output,
+  behaviors: { "Entry" => EntryBehavior }
+)
+----
+
+Keys are generated class names from the compiled output (strings or symbols),
+relative to its module namespace. Values are a Module or an array of Modules.
+Modules are prepended in array order, so the last module has highest precedence.
+Methods can call `super` to extend generated behavior, including attribute
+accessors; existing serialization mappings continue to apply.
+
+A key not present among the generated models raises
+`Lutaml::Model::Schema::ClassLoader::UnknownClassError`. The option defaults to
+an empty mapping.
+
 === XML Schema (XSD) import
 
 W3C XSD is a schema language designed to define the structure of XML documents,
