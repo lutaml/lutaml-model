@@ -59,6 +59,7 @@ module Lutaml
         top { render_instance(doc.instance) } if doc.instance
         top { render_instance_collection(doc.instances) } if doc.instances
         render_views(doc)
+        render_grammars(doc)
       end
 
       def render_scope(doc)
@@ -116,6 +117,20 @@ module Lutaml
             imports.each { |entry| member { line("import #{quote_always(entry.path)}") } }
             member { line("show #{show.entity_names.join(', ')}") } if show
             member { line("hide #{hide.entity_names.join(', ')}") } if hide
+          end
+        end
+      end
+
+      # A `grammar` block: the declared lens, rendered from its typed
+      # fields (rung 6, lutaml/lutaml#1437).
+      def render_grammars(doc)
+        Array(doc.grammars).each do |grammar|
+          top do
+            render_block("grammar #{quote_scalar(grammar.name)}") do
+              line("source #{quote_always(grammar.source)}") unless grammar.source.to_s.empty?
+              line("root #{quote_scalar(grammar.root)}") unless grammar.root.to_s.empty?
+              Array(grammar.rule).each { |entry| line("rule #{entry}") }
+            end
           end
         end
       end
