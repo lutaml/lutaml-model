@@ -19,13 +19,27 @@ module Lutaml
     #
     # Leaves the grammar does not cast stay text; the grammar's
     # declared casts and the model's attribute types are the only
-    # conversions. to_<format> (the reverse direction) arrives with
-    # the grammar writer (lutaml/lutaml#1440).
+    # conversions.
+    #
+    # The reverse direction (put, lutaml/lutaml#1440): `put` hands the
+    # lens emission templates keyed by the bound attribute
+    # ({ sections: "[{name}]\n", settings: "{key} = {value}\n" }); the
+    # writer renders the model's value map through them and GetPut
+    # holds — serialize, parse again, the same model. A grammar block's
+    # `put` lines (lutaml/lutaml#1439) compile to the same option.
+    # Canonical formatting only: comment preservation is the complement
+    # rung (v2).
     class GrammarLens
       class Error < ::Lutaml::Lml::Error; end
 
       # Raised by to_<format>: the lens has no writer yet.
       class WriterUnavailableError < Error; end
+
+      # Raised by to_<format>: a non-empty value has no emission
+      # template (writing it would silently drop it and break GetPut),
+      # or a template references a field the bound captures do not
+      # carry.
+      class MissingTemplateError < Error; end
 
       class << self
         # The lenses bound so far, by format.
@@ -34,8 +48,10 @@ module Lutaml
         end
 
         # grammar: an artifact, a path to one (the loader prefers the
-        # packed .pargc sibling), or PARG source text.
-        def bind(format, grammar:, entry:, tables_dir: nil, mode: :native)
+        # packed .pargc sibling), or PARG source text. put: the writer's
+        # emission templates, keyed by the bound attribute.
+        def bind(format, grammar:, entry:, tables_dir: nil, mode: :native,
+                 put: nil)
           format = format.to_sym
           if Lutaml::Model::FormatRegistry.registered?(format) && !lenses.key?(format)
             raise Error,
@@ -48,6 +64,7 @@ module Lutaml
             artifact: load_grammar(grammar, tables_dir: tables_dir),
             entry: entry.to_s,
             mode: mode,
+            put: put,
           )
           lens.register
           lenses[format] = lens
@@ -100,13 +117,14 @@ module Lutaml
         end
       end
 
-      attr_reader :format, :artifact, :entry, :mode
+      attr_reader :format, :artifact, :entry, :mode, :put
 
-      def initialize(format:, artifact:, entry:, mode: :native)
+      def initialize(format:, artifact:, entry:, mode: :native, put: nil)
         @format = format
         @artifact = artifact
         @entry = entry
         @mode = mode
+        @put = (put || {}).to_h { |key, template| [key.to_s, template] }
       end
 
       # The attribute map for +input+: the grammar's bindings applied
@@ -115,11 +133,37 @@ module Lutaml
         artifact.parse_and_bind(entry, input, mode: mode)
       end
 
+      # Whether to_<format> can write: the lens carries emission
+      # templates.
+      def writer_available?
+        !put.empty?
+      end
+
+      # The reverse writer (lutaml/lutaml#1440): the model's value map
+      # (the framework's own to_hash) rendered through the emission
+      # templates, keyed by the bound attribute, in the map's order. A
+      # non-empty value without a template raises — writing it silently
+      # would break GetPut.
+      def write(instance)
+        instance.to_hash.filter_map do |key, value|
+          template = put[key.to_s]
+          if template.nil?
+            raise MissingTemplateError,
+                  "the :#{format} lens has no put template for the " \
+                  "attribute '#{key}'"
+          end
+
+          render_template(template, value)
+        end.join
+      end
+
       def register
         lens = self
         format_name = format
 
         adapter = Class.new do
+          fmt = format_name
+
           define_singleton_method(:parse) do |data, _options = {}|
             lens.values(data)
           end
@@ -127,6 +171,17 @@ module Lutaml
           # AdapterResolver derives the adapter type from the class
           # name: "...::IniAdapter" resolves to :ini.
           define_singleton_method(:name) { "Lutaml::Lml::GrammarLens::#{format_name.to_s.capitalize}Adapter" }
+
+          # The document role the writer flow needs: the transformer's
+          # model_to_data already produced the text; the adapter wraps
+          # it and hands it back through to_<format>.
+          define_method(:initialize) do |value, **|
+            @value = value
+          end
+
+          define_method(:"to_#{fmt}") do |*_options|
+            @value
+          end
         end
 
         transformer = Class.new do
@@ -135,9 +190,14 @@ module Lutaml
               .data_to_model(model_class, data, :hash, options)
           end
 
-          define_singleton_method(:model_to_data) do |_model_class, _instance, lens_format, _options = {}|
-            raise WriterUnavailableError,
-                  "the :#{lens_format} lens has no writer yet (lutaml/lutaml#1440)"
+          define_singleton_method(:model_to_data) do |_model_class, instance, _lens_format, _options = {}|
+            unless lens.writer_available?
+              raise WriterUnavailableError,
+                    "the :#{lens.format} lens has no writer yet " \
+                    "(declare put templates — lutaml/lutaml#1440)"
+            end
+
+            lens.write(instance)
           end
         end
 
@@ -156,6 +216,46 @@ module Lutaml
           lml_export: false,
         )
         self
+      end
+
+      private
+
+      # Arrays render per item (a collection binding); a hash renders
+      # once (a nested map); a scalar renders as {value}. nil and empty
+      # collections emit nothing.
+      def render_template(template, value)
+        case value
+        when nil
+          ""
+        when ::Array
+          value.map { |item| interpolate(template, fields_of(item)) }.join
+        when ::Hash
+          interpolate(template, value)
+        else
+          interpolate(template, { "value" => value })
+        end
+      end
+
+      def fields_of(item)
+        return item unless item.is_a?(::Lutaml::Model::Serialize)
+
+        item.to_hash
+      end
+
+      # {field} interpolates the item's bound capture; a nil capture
+      # renders empty, a field the captures do not carry raises.
+      def interpolate(template, fields)
+        template.gsub(/\{(\w+)\}/) do
+          name = Regexp.last_match(1)
+          unless fields.key?(name) || fields.key?(name.to_sym)
+            raise MissingTemplateError,
+                  "the :#{format} put template references the absent " \
+                  "field '#{name}'"
+          end
+
+          found = fields[name] || fields[name.to_sym]
+          found.nil? ? "" : found.to_s
+        end
       end
     end
   end

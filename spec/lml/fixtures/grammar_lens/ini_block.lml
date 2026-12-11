@@ -17,4 +17,6 @@ grammar ini {
   root main
   rule section -> Section
   rule setting -> Setting
+  put sections "[{name}]\n"
+  put settings "{key} = {value}\n"
 }

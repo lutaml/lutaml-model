@@ -20,10 +20,12 @@ INI_VALUES = {
 INI_CANONICAL_JSON = '{"sections":[{"name":"core"},{"name":"extra"}],' \
                      '"settings":[{"key":"name","value":"x"},' \
                      '{"key":"debug","value":"true"}]}'
+INI_CANONICAL_PUT = "[core]\n[extra]\nname = x\ndebug = true\n"
 INI_CANONICAL_SHA256 = "1ae756ad64921bd8b26a7dbaa237bae4c8a6329b02bb6f86334830f90006b307"
 
 INI_LENS = Lutaml::Lml::GrammarLens.bind(
-  :ini, grammar: File.join(GRAMMAR_LENS_FIXTURES, "ini.parg"), entry: "main"
+  :ini, grammar: File.join(GRAMMAR_LENS_FIXTURES, "ini.parg"), entry: "main",
+        put: { sections: "[{name}]\n", settings: "{key} = {value}\n" }
 )
 INI_CLASSES = Lutaml::Lml.compile(
   StringIO.new(File.read(File.join(GRAMMAR_LENS_FIXTURES, "ini.lml"))),
@@ -118,12 +120,48 @@ RSpec.describe Lutaml::Lml::GrammarLens do
     end
   end
 
-  describe "the reverse direction" do
-    it "states that the writer arrives with lutaml/lutaml#1440" do
+  describe "the GetPut law (the reverse writer)" do
+    # The canonical put: the value map's attribute order (sections
+    # first, then settings), one template line per item. The flat model
+    # does not carry section membership, so the writer's text is not
+    # the input's interleaving — GetPut demands the same MODEL, not
+    # the same bytes.
+    it "renders the model through the emission templates" do
       doc = INI_CLASSES["IniFile"].from_ini(INI_INPUT)
 
-      expect { doc.to_ini }
+      expect(doc.to_ini).to eq(INI_CANONICAL_PUT)
+    end
+
+    it "round-trips: serialize, parse again, the same model" do
+      doc = INI_CLASSES["IniFile"].from_ini(INI_INPUT)
+      again = INI_CLASSES["IniFile"].from_ini(doc.to_ini)
+
+      expect(ini_shape(again)).to eq(ini_shape(doc))
+    end
+
+    it "refuses to write a non-empty value without a template" do
+      described_class.bind(
+        :ini_unwritable,
+        grammar: File.join(GRAMMAR_LENS_FIXTURES, "ini.parg"),
+        entry: "main",
+      )
+      doc = INI_CLASSES["IniFile"].from_ini(INI_INPUT)
+
+      expect { doc.to_ini_unwritable }
         .to raise_error(described_class::WriterUnavailableError, /1440/)
+    end
+
+    it "raises on a template referencing a field the captures lack" do
+      described_class.bind(
+        :ini_bad_template,
+        grammar: File.join(GRAMMAR_LENS_FIXTURES, "ini.parg"),
+        entry: "main",
+        put: { sections: "[{no_such_field}]\n" },
+      )
+      doc = INI_CLASSES["IniFile"].from_ini(INI_INPUT)
+
+      expect { doc.to_ini_bad_template }
+        .to raise_error(described_class::MissingTemplateError, /no_such_field/)
     end
   end
 

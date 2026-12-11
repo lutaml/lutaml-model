@@ -149,6 +149,7 @@ module Lutaml
             declaration.name.to_s.to_sym,
             grammar: resolve_grammar_source(doc, source),
             entry: declaration.root.to_s,
+            put: declaration.put_templates,
           )
         end
       end
