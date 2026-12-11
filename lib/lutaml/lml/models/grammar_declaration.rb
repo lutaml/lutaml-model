@@ -20,6 +20,10 @@ module Lutaml
       attribute :root, :string
       # `rule <grammar-rule> -> <Class>` lines.
       attribute :rule, :string, collection: true, default: -> { [] }
+      # `put <attribute> "template"` lines: the reverse writer's
+      # emission templates (lutaml/lutaml#1440). {field} interpolates
+      # the bound captures.
+      attribute :put, :string, collection: true, default: -> { [] }
 
       # The declared bindings as [grammar rule, class name] pairs.
       def rule_bindings
@@ -29,6 +33,32 @@ module Lutaml
 
           [parts[0].strip, parts[1].strip]
         end
+      end
+
+      # The writer's emission templates as {attribute name => template}.
+      # The line shape is `put <attribute> "template"`: the template is
+      # the rest of the line, unquoted, with \\n, \\t and \\" escapes
+      # resolved. A line without a key or an empty template is dropped
+      # here and refused by the validator (LML-V11).
+      def put_templates
+        put.each_with_object({}) do |line, out|
+          stripped = line.strip
+          key = stripped[/\A(\S+)\s+(.*)\z/m, 1]
+          template = stripped[/\A\S+\s+(.*)\z/m, 1]
+          next unless key && template && !template.empty?
+
+          out[key] = unquote_template(template)
+        end
+      end
+
+      private
+
+      def unquote_template(template)
+        text = template.strip
+        if text.length >= 2 && text.start_with?('"') && text.end_with?('"')
+          text = text[1..-2]
+        end
+        text.gsub("\\n", "\n").gsub("\\t", "\t").gsub('\\"', '"')
       end
     end
   end

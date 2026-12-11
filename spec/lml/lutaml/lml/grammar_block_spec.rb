@@ -27,6 +27,10 @@ RSpec.describe "the grammar block" do
       expect(grammar.source).to eq("ini.parg")
       expect(grammar.root).to eq("main")
       expect(grammar.rule_bindings).to eq([["section", "Section"], ["setting", "Setting"]])
+      expect(grammar.put_templates).to eq(
+        "sections" => "[{name}]\n",
+        "settings" => "{key} = {value}\n",
+      )
     end
 
     it "renders back to canonical .lml text and re-parses" do
@@ -53,6 +57,18 @@ RSpec.describe "the grammar block" do
         .to eq([["name", "x"], ["debug", "true"]])
       expect(doc.sections.first).to be_a(classes["Section"])
       expect(doc.settings.first).to be_a(classes["Setting"])
+    end
+
+    it "writes the model back through the block's put templates (GetPut)" do
+      classes = File.open(INI_BLOCK_PATH) { |file| Lutaml::Lml.compile(file) }
+
+      doc = classes["IniFile"].from_ini(INI_BLOCK_INPUT)
+      expect(doc.to_ini).to eq("[core]\n[extra]\nname = x\ndebug = true\n")
+
+      again = classes["IniFile"].from_ini(doc.to_ini)
+      expect(again.sections.map(&:name)).to eq(doc.sections.map(&:name))
+      expect(again.settings.map { |setting| [setting.key, setting.value] })
+        .to eq(doc.settings.map { |setting| [setting.key, setting.value] })
     end
   end
 
