@@ -1,0 +1,26 @@
+---
+title: Upgrade the pinned Metanorma image from standalone LML
+---
+
+= Upgrade the pinned Metanorma image from standalone LML
+
+The pinned Metanorma 1.18.3 image ships `lutaml-lml` 0.3.6.
+Its `lutaml-lml-lsp` launcher conflicts with the launcher from `lutaml` when installing `prosereflect`.
+Run this step inside the image, in the same RubyGems environment as provider setup, before installing provider dependencies.
+
+[source,sh]
+----
+# lutaml-lml is retired; lutaml (f42e63e1) now owns lutaml-lml-lsp.
+if gem list --installed --exact lutaml-lml --version 0.3.6; then
+  gem uninstall lutaml-lml --version 0.3.6 --executables --ignore-dependencies || exit 1
+fi
+----
+
+Continue with the normal provider setup after this step succeeds.
+Verify the handoff by running the provider's `prosereflect` install and checking that `lutaml` supplies the launcher:
+
+[source,sh]
+----
+gem install --no-document --conservative prosereflect </dev/null &&
+  gem contents lutaml | grep '/exe/lutaml-lml-lsp$'
+----
