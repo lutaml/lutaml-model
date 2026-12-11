@@ -153,6 +153,7 @@ module Lutaml
           transformer: transformer,
           key_value: true,
           error_types: [Parsanol::ParseFailed, Parsanol::PARG::BindError],
+          lml_export: false,
         )
         self
       end
