@@ -198,19 +198,26 @@ module Lutaml
       end
 
       def namespaces
-        # When @namespaces is non-empty, return it directly (element has own declarations)
-        # When @namespaces is nil or empty, fall back to parent's in-scope namespaces
-        # This supports the new namespace_definitions approach where each element only
-        # stores its own declarations, and child elements inherit from parent
+        # XML Namespaces scoping: this element's own declarations shadow
+        # same-prefix inherited bindings; every other prefix inherits from
+        # the parent's in-scope set. Returning the own map alone dropped
+        # the inherited bindings an element still uses (an xs:anyAttribute
+        # carrying its own xmlns:xsl lost the xs binding, #1430).
         #
         # NOTE: Not cached here because an engine element's initialize calls
         # this before super() sets @parent_document, which would cache an
         # incorrect empty result.
         # The hot path (namespaced_name) is cached separately.
-        if @namespaces&.any?
-          @namespaces
+        own = @namespaces
+        inherited = @parent_document&.namespaces
+        if own.nil? || own.empty?
+          inherited || EMPTY_NAMESPACES
+        elsif inherited.nil? || inherited.empty?
+          own
         else
-          @parent_document&.namespaces || EMPTY_NAMESPACES
+          merged = inherited.dup
+          own.each { |prefix, ns| merged[prefix] = ns }
+          merged
         end
       end
 
