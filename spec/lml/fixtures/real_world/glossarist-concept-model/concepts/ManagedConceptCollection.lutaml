@@ -1,0 +1,10 @@
+class ManagedConceptCollection {
+  definition {
+    A collection of managed terms.
+  }
+  +concepts: ManagedConcept [0..*] {
+    definition {
+      Zero or more managed terms.
+    }
+  }
+}

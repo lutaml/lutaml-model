@@ -1,0 +1,3 @@
+class TextElementType <<BasicDocument>> {
+  String consisting of Text Elements.
+}
