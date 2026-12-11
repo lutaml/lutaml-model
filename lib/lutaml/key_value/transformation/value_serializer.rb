@@ -103,7 +103,14 @@ model_class: nil)
           if plan[:union]
             serialize_union(value, options)
           elsif plan[:nested]
-            serialize_nested_model(value, rule, options)
+            # A polymorphic list admits scalar members alongside the
+            # model classes: a listed scalar emits as the primitive it
+            # is instead of the nested-model lane (#1292).
+            if polymorphic_scalar_member?(value, rule)
+              value
+            else
+              serialize_nested_model(value, rule, options)
+            end
           else
             serialize_primitive(value, rule)
           end
@@ -126,12 +133,24 @@ model_class: nil)
         def resolve_json_data(value)
           case value
           when ::String
-            return value unless defined?(::Yeptris::JSON)
-
+            # The native parser is the gem's own runtime dependency, but
+            # it loads LAZILY (the YAML adapter loader requires it on
+            # first use) — the `defined?` guard silently passed the text
+            # through unparsed on the JSON dump path whenever no YAML
+            # document had been read yet, and the generator then escaped
+            # the text a second time (#1394). Require it before parsing;
+            # the stdlib parser backs the native one up, and a non-JSON
+            # text stays a string (the generator quotes it).
             begin
+              require "yeptris"
               ::Yeptris::JSON.load(value)
-            rescue ::Yeptris::JSON::ParseError
-              value
+            rescue ::StandardError
+              begin
+                require "json"
+                ::JSON.parse(value)
+              rescue ::StandardError
+                value
+              end
             end
           when ::NilClass, ::TrueClass, ::FalseClass, ::Integer, ::Float,
                ::Array, ::Hash
@@ -208,6 +227,11 @@ model_class: nil)
           # For Serializable types, use to_#{format} method
           if rule.attribute_type.is_a?(Class) &&
               rule.attribute_type < Lutaml::Model::Serialize
+            # A polymorphic list admits scalar members alongside model
+            # classes: a listed scalar serializes as the primitive it
+            # is, not through the nested-model validation (#1292).
+            return value if polymorphic_scalar_member?(value, rule)
+
             value = coerce_nested_for_rule(value, rule)
             validate_serializable_type!(value, rule)
             return value.public_send(:"to_#{format}")
@@ -332,6 +356,30 @@ model_class: nil)
             .any? { |s| s.to_type == value.class }
 
           NestedValueCoercion.coerce(value, expected)
+        end
+
+        # Whether the value is a listed scalar member of the rule's
+        # attribute polymorphic list: a Type::Value member admits
+        # non-model scalars beside the model classes (#1292). Hashes and
+        # model instances never count — they take the nested lane.
+        def polymorphic_scalar_member?(value, rule)
+          return false if value.is_a?(::Hash) || value.is_a?(Lutaml::Model::Serialize)
+
+          attribute = model_class&.attributes&.[](rule.attribute_name.to_sym)
+          list = attribute&.polymorphic_members(register_id)
+          return false unless list.is_a?(::Array)
+
+          scalar_member = list.any? do |member|
+            member.is_a?(Class) && member < Lutaml::Model::Type::Value
+          end
+          return false unless scalar_member
+
+          case value
+          when ::Array
+            value.all? { |item| !item.is_a?(::Hash) && !item.is_a?(Lutaml::Model::Serialize) }
+          else
+            true
+          end
         end
 
         # Validate that a nested model value matches the expected type.
