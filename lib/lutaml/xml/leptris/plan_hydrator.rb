@@ -133,14 +133,24 @@ module Lutaml
             # hydration-heavy corpora versus the generic constructor.
             instance = model_class.instantiate(kwargs, register)
             # The walk's unmatched replay ends its plain-absent scalars
-            # with a raw nil through the parsed writer under the default
-            # mark, and only while the attribute still reads as
-            # default-valued — a sibling writer's assignment stays (#922).
-            # The same guarded pass here, or this lane's raw state stays
-            # at the compiled seed's marker (defaults dimension,
-            # lutaml-model#1395).
+            # through seed_absent_attribute (lutaml-model#1404): on the
+            # sparse deserialization seed (#1358) the pass-through
+            # shapes keep the constructor state — no ivar — and the raw
+            # reader answers the uninitialized marker. The same answer
+            # here, or this lane's raw state sits at a written nil
+            # where the walk answers the marker (the audit's defaults
+            # rows). A custom-method rule mirrors the walk's
+            # always-visited bridge instead: its absent ending is the
+            # nil write. A non-passthrough plain shape — a
+            # class-defined setter whose nil write has side effects —
+            # still writes nil through the parsed writer under the
+            # default mark, mirroring the walk's fall-through; a
+            # sibling writer's assignment stays (#922).
             absent_bound.each do |rule|
               next unless instance.using_default?(rule.to)
+              next if !rule.has_custom_method_for_deserialization? &&
+                instance.lutaml_sparse_state? &&
+                model_class.absent_passthrough_attributes(register).key?(rule.to)
 
               writer = rule.class.parsed_assign_writer(model_class, rule.to)
               # The walk's replay writes the PARSED writer — the raw
@@ -613,14 +623,18 @@ module Lutaml
                     # interpretive apply_value_map on the uninitialized
                     # sentinel) — nil, the typed empty, or nothing.
                     v = mapped_omitted_value(rule, attr)
-                    if v == :skip && plain_absent_scalar?(rule, attr,
-                                                          register)
-                      # A plain absent scalar mirrors the interpretive
-                      # visit: the walk's unmatched replay ends it with
-                      # a raw nil through the parsed writer under the
-                      # default mark (92c8ce26), while this lane's
-                      # compiled seed keeps the uninitialized marker.
-                      # The name rides to hydrate — the binding happens
+                    if v == :skip &&
+                        (plain_absent_scalar?(rule, attr, register) ||
+                         rule.has_custom_method_for_deserialization?)
+                      # An absent scalar mirrors the interpretive visit's
+                      # ending. A plain one keeps the sparse constructor
+                      # state — the walk's replay passes it through
+                      # seed_absent_attribute (#1404), the raw reader
+                      # answers the marker. A custom-method rule is
+                      # always-visited on the walk and its absent ending
+                      # is the bridge's nil through the writer (the
+                      # custom_absent contract), so it rides the write
+                      # arm. Either way the binding happens
                       # post-instantiate, guarded by using_default? so a
                       # sibling writer's assignment stays (#922).
                       absent_bound << rule if absent_bound
