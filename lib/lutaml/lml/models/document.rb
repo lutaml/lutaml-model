@@ -65,6 +65,7 @@ module Lutaml
         @instances.exports.concat(incoming.exports)
         @instances.collections.concat(incoming.collections)
       end
+      attribute :grammars, "Lutaml::Lml::GrammarDeclaration", collection: true, default: -> { [] }
       attribute :view_imports, "Lutaml::Lml::ViewImport", collection: true, default: -> { [] }
       attribute :show_filter, "Lutaml::Lml::ViewFilter"
       attribute :hide_filter, "Lutaml::Lml::ViewFilter"

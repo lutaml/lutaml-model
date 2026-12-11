@@ -58,6 +58,24 @@ typing happens once, in the model's materialization.
 a value tree; its sha256 is the cross-runtime identity checksum every
 runtime of the same grammar must reproduce.
 
+A document can also declare its lens — compiling the document binds
+it:
+
+[source,lml]
+----
+grammar ini {
+  source "ini.parg"     # relative to the declaring document
+  root   main
+  rule   section -> Section
+}
+----
+
+`Lutaml::Lml.compile(file)` binds `:ini` for that document's classes,
+so `IniFile.from_ini(...)` works exactly as above; the canonical
+formatter renders the block back, and the validator (LML-V11) refuses
+a rule bound to an undefined class, a duplicate grammar name, and a
+grammar without a source.
+
 The reverse direction (`to_<format>`: model → text under the same
 grammar) is tracked in
 https://github.com/lutaml/lutaml/issues/1440[lutaml/lutaml#1440]; until

@@ -98,6 +98,7 @@ module Lutaml
     autoload :Document, "lutaml/lml/models/document"
     autoload :Enum, "lutaml/lml/models/enum"
     autoload :Fidelity, "lutaml/lml/models/fidelity"
+    autoload :GrammarDeclaration, "lutaml/lml/models/grammar_declaration"
     autoload :Group, "lutaml/lml/models/group"
     autoload :Instance, "lutaml/lml/models/instance"
     autoload :InstanceCollection, "lutaml/lml/models/instance_collection"

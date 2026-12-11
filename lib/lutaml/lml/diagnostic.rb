@@ -62,6 +62,10 @@ module Lutaml
           severity: "error",
           remedy: "Fix the attribute pattern so that it compiles.",
         },
+        "validation/LML-V11" => {
+          severity: "error",
+          remedy: "Declare a source, bind rules to defined classes, and name each grammar once.",
+        },
         "hydration/LML-H01" => {
           severity: "error",
           remedy: "Check the instance data against the compiled model.",
