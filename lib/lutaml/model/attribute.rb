@@ -1597,7 +1597,15 @@ instance_object = nil)
         return type unless polymorphic_map_defined?(options, value)
 
         val = value[options[:polymorphic][:attribute]]
-        resolve_class_name(options[:polymorphic][:class_map][val], register)
+        class_map = options[:polymorphic][:class_map]
+        # Adapter element lookups of the discriminator return the
+        # element, not the scalar; the class map is string-keyed and a
+        # key it does not know keeps the declared type instead of
+        # crashing resolve_class_name(nil) (#1292 loader lane).
+        name = class_map[val] || class_map[val.to_s]
+        return type if name.nil?
+
+        resolve_class_name(name, register)
       end
 
       # A class-map name resolves through the registries and the declaring
