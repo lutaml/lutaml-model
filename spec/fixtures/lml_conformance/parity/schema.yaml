@@ -1,0 +1,558 @@
+---
+capabilities:
+- json
+- toml
+- xml
+- yaml
+lml_bundle: 1
+models:
+  LmlParityCorpus::PersonScalars@default:
+    attributes:
+    - collection: false
+      default:
+        present: false
+      initialize_empty: false
+      name: birthdate
+      required: false
+      type:
+        kind: builtin
+        name: date
+    - collection: false
+      default:
+        present: false
+      initialize_empty: false
+      name: last_login
+      required: false
+      type:
+        kind: builtin
+        name: date_time
+    - collection: false
+      default:
+        present: false
+      initialize_empty: false
+      name: wakeup_time
+      required: false
+      type:
+        kind: builtin
+        name: time_without_date
+    - collection: false
+      default:
+        present: false
+      initialize_empty: false
+      name: active
+      required: false
+      type:
+        kind: builtin
+        name: boolean
+    lml: 2
+    mappings:
+      json:
+        rules:
+        - key:
+          - birthdate
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: birthdate
+        - key:
+          - lastLogin
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: last_login
+        - key:
+          - wakeupTime
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: wakeup_time
+        - key:
+          - active
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: active
+    model: LmlParityCorpus::PersonScalars
+    register: default
+  SampleModel@default:
+    attributes:
+    - collection: false
+      default:
+        present: true
+        value: Anonymous
+      initialize_empty: false
+      name: name
+      required: false
+      type:
+        kind: builtin
+        name: string
+    - collection: false
+      default:
+        present: true
+        value: 18
+      initialize_empty: false
+      name: age
+      required: false
+      type:
+        kind: builtin
+        name: integer
+    - collection: false
+      default:
+        present: true
+        value: '0.0'
+      initialize_empty: false
+      name: balance
+      required: false
+      type:
+        kind: builtin
+        name: decimal
+    - collection:
+        max:
+        min: 0
+      default:
+        present: false
+      initialize_empty: false
+      name: tags
+      required: false
+      type:
+        id: SampleModelTag@default
+        kind: model
+    - collection: false
+      default:
+        present: true
+        value:
+          notifications: true
+      initialize_empty: false
+      name: preferences
+      required: false
+      type:
+        kind: builtin
+        name: hash
+    - collection: false
+      default:
+        present: true
+        value: active
+      initialize_empty: false
+      name: status
+      required: false
+      type:
+        kind: builtin
+        name: string
+    - collection: false
+      default:
+        present: true
+        value: 0
+      initialize_empty: false
+      name: large_number
+      required: false
+      type:
+        kind: builtin
+        name: integer
+    - collection: false
+      default:
+        present: true
+        value: example@example.com
+      initialize_empty: false
+      name: email
+      required: false
+      type:
+        kind: builtin
+        name: string
+    - collection: false
+      default:
+        present: true
+        value: user
+      initialize_empty: false
+      name: role
+      required: false
+      type:
+        kind: builtin
+        name: string
+      values:
+      - user
+      - admin
+      - guest
+    lml: 2
+    mappings:
+      xml:
+        namespace:
+          mode: inherit
+        root:
+          element: SampleModel
+        rules:
+        - kind: element
+          name:
+          - Name
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: name
+        - kind: element
+          name:
+          - Age
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: age
+        - kind: element
+          name:
+          - Balance
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: balance
+        - kind: element
+          name:
+          - Tags
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: tags
+        - kind: element
+          name:
+          - Preferences
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: preferences
+        - kind: element
+          name:
+          - Status
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: status
+        - kind: element
+          name:
+          - LargeNumber
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: large_number
+        - kind: element
+          name:
+          - Email
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: email
+        - kind: element
+          name:
+          - Role
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: role
+      yaml:
+        rules:
+        - key:
+          - name
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: name
+        - key:
+          - age
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: age
+        - key:
+          - balance
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: balance
+        - key:
+          - tags
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: tags
+        - key:
+          - preferences
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: preferences
+        - key:
+          - status
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: status
+        - key:
+          - large_number
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: large_number
+        - key:
+          - email
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: email
+        - key:
+          - role
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: role
+    model: SampleModel
+    register: default
+  SampleModelTag@default:
+    attributes:
+    - collection: false
+      default:
+        present: true
+        value: ''
+      initialize_empty: false
+      name: text
+      required: false
+      type:
+        kind: builtin
+        name: string
+    lml: 2
+    mappings:
+      xml:
+        namespace:
+          mode: inherit
+        root:
+          element: Tag
+        rules:
+        - kind: content
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: text
+    model: SampleModelTag
+    register: default
+  Vase@default:
+    attributes:
+    - collection: false
+      default:
+        present: false
+      initialize_empty: false
+      name: height
+      required: false
+      type:
+        kind: builtin
+        name: float
+    - collection: false
+      default:
+        present: false
+      initialize_empty: false
+      name: diameter
+      required: false
+      type:
+        kind: builtin
+        name: float
+    - collection: false
+      default:
+        present: false
+      initialize_empty: false
+      name: material
+      required: false
+      type:
+        kind: builtin
+        name: string
+    - collection: false
+      default:
+        present: false
+      initialize_empty: false
+      name: manufacturer
+      required: false
+      type:
+        kind: builtin
+        name: string
+    lml: 2
+    mappings:
+      json:
+        rules:
+        - key:
+          - height
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: height
+        - key:
+          - diameter
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: diameter
+        - key:
+          - material
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: material
+        - key:
+          - manufacturer
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: manufacturer
+      toml:
+        rules:
+        - key:
+          - height
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: height
+        - key:
+          - diameter
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: diameter
+        - key:
+          - material
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: material
+        - key:
+          - manufacturer
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: manufacturer
+      xml:
+        namespace:
+          mode: uri
+          prefix: vase
+          uri: https://example.com/vase/1.0
+        root:
+          element: vase
+        rules:
+        - kind: element
+          name:
+          - height
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: height
+        - kind: element
+          name:
+          - diameter
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: diameter
+        - kind: element
+          name:
+          - material
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: material
+        - kind: attribute
+          name:
+          - manufacturer
+          namespace:
+            mode: inherit
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: manufacturer
+      yaml:
+        rules:
+        - key:
+          - height
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: height
+        - key:
+          - diameter
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: diameter
+        - key:
+          - material
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: material
+        - key:
+          - manufacturer
+          render:
+            default: false
+            empty: omit
+            nil: omit
+          to: manufacturer
+    model: Vase
+    register: default
+provenance:
+  source_revision: 93248625632808726fa4a55e2c6bf051cb467faa
+roots:
+- LmlParityCorpus::PersonScalars@default
+- SampleModel@default
+- Vase@default
+value_types: {}
