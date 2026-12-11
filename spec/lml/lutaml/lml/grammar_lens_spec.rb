@@ -140,4 +140,15 @@ RSpec.describe Lutaml::Lml::GrammarLens do
       end.not_to raise_error
     end
   end
+
+  describe "LML export isolation" do
+    it "keeps a lens format out of the LML export of every model" do
+      document = Lutaml::Model::Lml::Exporter.project(INI_CLASSES["IniFile"])
+
+      expect(document["mappings"].keys).not_to include("ini")
+      expect do
+        Lutaml::Model::Lml::DocumentValidator.validate!(document, kind: :document)
+      end.not_to raise_error
+    end
+  end
 end
