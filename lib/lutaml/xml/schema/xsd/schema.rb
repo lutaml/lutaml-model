@@ -49,6 +49,8 @@ module Lutaml
                                 initialize_empty: true
           attribute :keyref, :keyref, collection: true,
                                       initialize_empty: true
+          attribute :default_open_content, :default_open_content
+          attribute :default_attributes, :string
 
           xml do
             element "schema"
@@ -68,6 +70,7 @@ module Lutaml
             map_element :unique, to: :unique
             map_element :key, to: :key
             map_element :keyref, to: :keyref
+            map_element :defaultOpenContent, to: :default_open_content
             map_element :import, to: :import,
                                  with: { from: :import_from_schema, to: :import_to_schema }
             map_element :include, to: :include,
@@ -79,6 +82,7 @@ module Lutaml
                                             with: { from: :target_namespace_from }
             map_attribute :finalDefault, to: :final_default
             map_attribute :blockDefault, to: :block_default
+            map_attribute :defaultAttributes, to: :default_attributes
             map_attribute :version, to: :version
             map_attribute "minVersion", to: :vc_min_version,
                                         with: { from: :vc_min_version_from,

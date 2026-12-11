@@ -200,4 +200,123 @@ RSpec.describe "XSD 1.1 constructs (#1203)" do
       expect(out).to include('notNamespace="##local"')
     end
   end
+
+  it "maps xs:defaultOpenContent on the schema (#1430)" do
+    xsd = <<~XSD
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <xs:defaultOpenContent mode="suffix" appliesToEmpty="false">
+          <xs:any namespace="##other" processContents="lax"/>
+        </xs:defaultOpenContent>
+        <xs:complexType name="t">
+          <xs:sequence>
+            <xs:element name="a"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:schema>
+    XSD
+
+    schema = Lutaml::Xml::Schema::Xsd.parse(xsd)
+    doc = schema.default_open_content
+
+    aggregate_failures do
+      expect(doc).not_to be_nil
+      expect(doc.mode).to eq("suffix")
+      expect(doc.applies_to_empty).to be(false)
+      expect(doc.any).not_to be_nil
+      expect(doc.any.namespace).to eq("##other")
+    end
+  end
+
+  it "round-trips xs:defaultOpenContent through to_xml (#1430)" do
+    xsd = <<~XSD
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <xs:defaultOpenContent mode="suffix">
+          <xs:any namespace="##other"/>
+        </xs:defaultOpenContent>
+      </xs:schema>
+    XSD
+
+    out = Lutaml::Xml::Schema::Xsd.parse(xsd).to_xml
+
+    aggregate_failures do
+      expect(out).to include("<xs:defaultOpenContent")
+      expect(out).to include('mode="suffix"')
+      expect(out).to include("<xs:any")
+      expect(out).to include('namespace="##other"')
+    end
+  end
+
+  it "maps xs:defaultAttributes on the schema and " \
+     "xs:defaultAttributesApply on a complexType (#1430)" do
+    xsd = <<~XSD
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                 defaultAttributes="da">
+        <xs:complexType name="plain"/>
+        <xs:complexType name="optout" defaultAttributesApply="false"/>
+      </xs:schema>
+    XSD
+
+    schema = Lutaml::Xml::Schema::Xsd.parse(xsd)
+
+    aggregate_failures do
+      expect(schema.default_attributes).to eq("da")
+      expect(schema.complex_type.find { |t| t.name == "plain" }
+        .default_attributes_apply).to be_nil
+      expect(schema.complex_type.find { |t| t.name == "optout" }
+        .default_attributes_apply).to be(false)
+    end
+  end
+
+  it "round-trips xs:defaultAttributes through to_xml (#1430)" do
+    xsd = <<~XSD
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                 defaultAttributes="da">
+        <xs:complexType name="optout" defaultAttributesApply="false"/>
+      </xs:schema>
+    XSD
+
+    out = Lutaml::Xml::Schema::Xsd.parse(xsd).to_xml
+
+    aggregate_failures do
+      expect(out).to include('defaultAttributes="da"')
+      expect(out).to include('defaultAttributesApply="false"')
+    end
+  end
+
+  it "maps xs:openContent inside complexContent derivations (#1430)" do
+    xsd = <<~XSD
+      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <xs:complexType name="ext">
+          <xs:complexContent>
+            <xs:extension base="xs:anyType">
+              <xs:openContent mode="interleave">
+                <xs:any namespace="##other" processContents="lax"/>
+              </xs:openContent>
+            </xs:extension>
+          </xs:complexContent>
+        </xs:complexType>
+        <xs:complexType name="res">
+          <xs:complexContent>
+            <xs:restriction base="xs:anyType">
+              <xs:openContent mode="suffix"/>
+            </xs:restriction>
+          </xs:complexContent>
+        </xs:complexType>
+      </xs:schema>
+    XSD
+
+    schema = Lutaml::Xml::Schema::Xsd.parse(xsd)
+    ext = schema.complex_type.find { |t| t.name == "ext" }
+      .complex_content.extension
+    res = schema.complex_type.find { |t| t.name == "res" }
+      .complex_content.restriction
+
+    aggregate_failures do
+      expect(ext.open_content).not_to be_nil
+      expect(ext.open_content.mode).to eq("interleave")
+      expect(ext.open_content.any.namespace).to eq("##other")
+      expect(res.open_content).not_to be_nil
+      expect(res.open_content.mode).to eq("suffix")
+    end
+  end
 end

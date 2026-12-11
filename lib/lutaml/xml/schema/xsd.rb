@@ -30,7 +30,8 @@ module Lutaml
         # This is used in parse() to ensure all types are registered before parsing.
         XSD_AUTOLOAD_CLASSES = %i[
           All Alternative Annotation Any AnyAttribute Appinfo Assert Attribute
-          AttributeGroup Choice ComplexContent ComplexType Documentation
+          AttributeGroup Choice ComplexContent ComplexType DefaultOpenContent
+          Documentation
           Element Enumeration ExtensionComplexContent ExtensionSimpleContent
           Field FractionDigits Glob Group Import Include Key Keyref Length List
           MaxExclusive MaxInclusive MaxLength MaxScale MinExclusive MinInclusive
@@ -72,6 +73,7 @@ module Lutaml
         autoload :Choice, "#{__dir__}/xsd/choice"
         autoload :ComplexContent, "#{__dir__}/xsd/complex_content"
         autoload :ComplexType, "#{__dir__}/xsd/complex_type"
+        autoload :DefaultOpenContent, "#{__dir__}/xsd/default_open_content"
         autoload :Documentation, "#{__dir__}/xsd/documentation"
         autoload :Element, "#{__dir__}/xsd/element"
         autoload :Enumeration, "#{__dir__}/xsd/enumeration"
