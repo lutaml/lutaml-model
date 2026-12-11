@@ -1250,26 +1250,10 @@ module Lutaml
             return if value.nil?
             return unless rule.render?(value, instance)
 
-            value = attribute_list_value(value, rule)
             spelled = prefix ? "#{prefix}:#{name}" : name
             element.set_attribute(spelled,
                                   scalar_text(value, attr, reg || register).to_s)
           end
-
-          # Match the interpretive writer: list mappings consume the array
-          # before the attribute's type serializes it to XML text.
-          def attribute_list_value(value, rule)
-            return value unless value.is_a?(Array)
-
-            if rule.as_list && rule.as_list[:export]
-              rule.as_list[:export].call(value)
-            elsif rule.delimiter
-              value.join(rule.delimiter)
-            else
-              value
-            end
-          end
-          public :attribute_list_value
 
           # Partition rows (#88) re-emit their discriminator: the wire
           # element carries the when_attribute pairs so the round trip
