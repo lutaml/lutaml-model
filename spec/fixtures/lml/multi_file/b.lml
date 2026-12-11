@@ -1,0 +1,8 @@
+class B {
+  a: A
+  name: String
+
+  mapping yaml {
+    map "label", to: "name"
+  }
+}

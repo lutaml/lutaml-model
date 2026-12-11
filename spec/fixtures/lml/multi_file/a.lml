@@ -1,0 +1,4 @@
+class A {
+  b: B
+  items: C [0..*]
+}

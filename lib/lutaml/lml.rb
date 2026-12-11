@@ -36,6 +36,12 @@ module Lutaml
       ModelCompiler.new(namespace: namespace).compile(input)
     end
 
+    # Load a single .lml/.lutaml file or the LML files in a directory
+    # into one registry, resolving references after all files are compiled.
+    def self.load(path, namespace: nil)
+      LoadedModel.new(ModelCompiler.new(namespace: namespace).load(path))
+    end
+
     # Entry-point contract:
     #
     #   parse           — Pipeline (preprocess, parse, transform, build)
@@ -69,6 +75,7 @@ module Lutaml
     autoload :DataProcessor, "lutaml/lml/data_processor"
     autoload :DocumentBuilder, "lutaml/lml/document_builder"
     autoload :ModelCompiler, "lutaml/lml/model_compiler"
+    autoload :LoadedModel, "lutaml/lml/loaded_model"
     autoload :ImportResolver, "lutaml/lml/import_resolver"
     autoload :ViewResolver, "lutaml/lml/view_resolver"
     autoload :Validator, "lutaml/lml/validator"
