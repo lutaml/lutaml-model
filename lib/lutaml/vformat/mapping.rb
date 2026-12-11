@@ -37,6 +37,7 @@ module Lutaml
       end
 
       alias map_parameter map_property
+      alias map_element map_property
 
       def map_component(name, to:)
         map_property(name, to: to, type: :component)
@@ -67,6 +68,16 @@ module Lutaml
 
       def finalized?
         !root_name.nil?
+      end
+
+      def import_model_mappings(model, register_id = nil)
+        source = model.mappings_for(:vformat, register_id)
+        unless root_name
+          @root_name = source.root_name&.dup
+          @element_type = source.element_type
+        end
+        @field_set ||= Lutaml::Model::Utils.deep_dup(source.field_set)
+        @mappings.concat(source.duplicate_mappings)
       end
 
       def deep_dup

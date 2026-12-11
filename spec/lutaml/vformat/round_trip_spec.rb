@@ -96,6 +96,37 @@ RSpec.describe Lutaml::Vformat do
     ].join("\r\n")
   end
 
+  it "omits an empty list property" do
+    output = card_class.new(full_name: "Jane", categories: []).to_vformat
+    expect(output).not_to include("CATEGORIES")
+    expect(Array(card_class.from_vformat(output).categories)).to be_empty
+  end
+
+  it "omits an empty parameter collection" do
+    telephone = VformatRoundTripSpec::Telephone
+    output = telephone.new(value: "tel:123", types: []).to_vformat
+    expect(output).to eq("TEL:tel:123\r\n")
+    expect(Array(telephone.from_vformat(output).types)).to be_empty
+  end
+
+  it "requires an explicit root when serializing an unmapped model" do
+    unmapped = Class.new(Lutaml::Model::Serializable) { attribute :name, :string }
+    expect { unmapped.new(name: "Jane").to_vformat }
+      .to raise_error(ArgumentError, "VFORMAT mapping requires a root")
+  end
+
+  it "imports a standalone property's root and rules" do
+    telephone = VformatRoundTripSpec::Telephone
+    imported = Class.new(Lutaml::Model::Serializable) do
+      import_model_attributes telephone
+      import_model_mappings telephone
+    end
+    wire = "TEL;TYPE=work;PREF=1:tel:123\r\n"
+    model = imported.from_vformat(wire)
+    expect(model.preference).to eq(1)
+    expect(imported.new(value: model.value, types: model.types, preference: model.preference).to_vformat).to eq(wire)
+  end
+
   it "registers the built-in DSL and adapter when loading lutaml/model" do
     expect(Lutaml::Model::FormatRegistry.adapter_class_for(:vformat))
       .to eq(Lutaml::Vformat::Adapter)

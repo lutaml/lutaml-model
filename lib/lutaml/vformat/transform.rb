@@ -113,6 +113,7 @@ module Lutaml
         mapping.mappings.each do |rule|
           value = model.public_send(rule.to)
           next if value.nil? || Lutaml::Model::Utils.uninitialized?(value)
+          next if attributes.fetch(rule.to).collection? && value.empty?
 
           write_rule(object, fields, mapping, rule, value)
         end
