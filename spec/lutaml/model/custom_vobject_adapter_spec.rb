@@ -1,496 +1,23 @@
-# The vObject Serialization Format for Lutaml::Model
-#
-# This module provides support for serializing and deserializing models to/from
-# vObject format, a text-based data format used by standards like vCard and iCalendar.
-#
-# == Basic Usage
-#
-# To use vObject serialization in your models:
-#
-#   class MyModel < Lutaml::Model::Serializable
-#     attribute :field1, :string
-#     attribute :field2, :string
-#
-#     vobject do
-#       type :component          # Declare as component (like VCARD, VCALENDAR)
-#       component_root "MYCOMP"  # Root component name
-#
-#       # Map vObject properties to model attributes
-#       map_property "PROP1", to: :field1
-#       map_property "PROP2", to: :field2
-#     end
-#   end
-#
-# == Creating Custom Components
-#
-# For non-standardized vObject components:
-#
-#   class MyCustomComponent < Lutaml::Model::Serializable
-#     attribute :name, :string
-#     attribute :details, MyCustomDetails
-#
-#     vobject do
-#       type :component
-#       component_root "X-CUSTOM"  # Use X- prefix for custom components
-#
-#       map_property "X-NAME", to: :name
-#       map_property "X-DETAILS", to: :details, type: :structured
-#     end
-#   end
-#
-# == Custom Properties
-#
-# Define custom properties with parameters:
-#
-#   class MyCustomProperty < Lutaml::Model::Serializable
-#     attribute :value, :string
-#     attribute :param1, :string
-#     attribute :param2, :integer
-#
-#     vobject do
-#       type :property
-#       property_root "X-CUSTOM-PROP"
-#
-#       map_value to: :value
-#       map_property "PARAM1", to: :param1
-#       map_property "PARAM2", to: :param2
-#     end
-#   end
-#
-# == Value Types
-#
-# Support for different value types:
-#
-# - Text (default)
-# - URI
-# - Binary (Base64)
-# - Boolean
-# - Integer
-# - Float
-# - UTC-Offset
-# - Language-Tag
-# - IsoDateAndOrTime
-#
-# == Custom Value Types
-#
-# Create custom value types by extending VobjectValueType::Base:
-#
-#   class MyCustomValue < VobjectValueType::Base
-#     def valid?
-#       # Add validation logic
-#     end
-#   end
-#
-# == Structured Values
-#
-# For properties with multiple fields:
-#
-#   vobject do
-#     type :property
-#     property_root "X-STRUCTURED"
-#
-#     map_field_set count: 3, item_type: :list
-#     map_field 0, to: :first_field
-#     map_field 1, to: :second_field
-#     map_field 2, to: :third_field
-#   end
-#
-# == Registration
-#
-# Register your custom format:
-#
-#   Lutaml::Model::FormatRegistry.register(
-#     :vobject,
-#     mapping_class: YourMapping,
-#     adapter_class: YourAdapter,
-#     transformer: YourTransform
-#   )
-#
-# == Component Types
-#
-# Four types of elements are supported:
-# - :component - Container components like VCARD
-# - :property - Properties with values and parameters
-# - :property_parameter - Parameters for properties
-# - :property_group - Grouping of related properties
-require "spec_helper"
+# frozen_string_literal: true
 
-require_relative "../../../lib/lutaml/model/serialization_adapter"
+# The built-in vObject format (lib/lutaml/vobject.rb): models declare
+# `vobject do ... end` mappings and read and write vCard-style text with
+# from_vobject / to_vobject. The value types and vCard models below are
+# spec-local; the parser, writer, mapping DSL and transform are the
+# library's.
+require "spec_helper"
+require "lutaml/vobject"
 
 module CustomVobjectAdapterSpec
-  class VobjectParser
-    def initialize(data)
-      @data = data
-      @current_object = nil
-      @objects = []
-    end
-
-    def parse
-      @data.each_line do |line|
-        line.chomp!
-        process_line(line)
-      end
-      @objects
-    end
-
-    private
-
-    def process_line(line)
-      case line
-      when /^BEGIN:/
-        @current_object = { name: line.split(":", 2).last, properties: {} }
-      when /^END:/
-        @objects << @current_object
-        @current_object = nil
-      else
-        add_property(line) if @current_object
-      end
-    end
-
-    def add_property(line)
-      prop_part, value = line.split(":", 2)
-      name, params = parse_property(prop_part)
-      @current_object[:properties][name] ||= []
-      @current_object[:properties][name] << { value: value, params: params }
-    end
-
-    def parse_property(prop_part)
-      parts = prop_part.split(";")
-      name = parts.shift.downcase
-      params = parts.each_with_object({}) do |part, hash|
-        k, v = part.split("=")
-        hash[k.downcase] = v
-      end
-      [name, params]
-    end
-  end
-
-  class VobjectDocument
-    attr_reader :objects
-
-    def initialize(objects = [], options = {})
-      @objects = objects
-      @options = options
-    end
-
-    def self.parse(vobject_data, _options = {})
-      parser = VobjectParser.new(vobject_data)
-      new(parser.parse)
-    end
-
-    def to_vobject(*)
-      objects.map do |obj|
-        [
-          "BEGIN:#{obj[:name]}",
-          *obj[:properties].flat_map do |prop, entries|
-            format_entries(prop.upcase, entries)
-          end,
-          "END:#{obj[:name]}",
-        ].join("\n")
-      end.join("\n\n")
-    end
-
-    def [](key)
-      @objects[key]
-    end
-
-    def []=(key, value)
-      @objects[key] = value
-    end
-
-    def to_h
-      @objects
-    end
-
-    def map(&block)
-      @objects.map(&block)
-    end
-
-    private
-
-    def format_entries(prop, entries)
-      entries.map do |entry|
-        params = (entry[:params] || {}).map { |k, v| "#{k}=#{v}" }.join(";")
-        prop_line = params.empty? ? prop : "#{prop};#{params}"
-        "#{prop_line}:#{entry[:value]}"
-      end
-    end
-  end
-
-  class VobjectAdapter < VobjectDocument
-  end
-
-  class VobjectMapping < Lutaml::Model::Mapping
-    attr_reader :mappings, :field_set
-
-    def initialize
-      super
-      @mappings = []
-      @structure_definitions = {}
-      @component_root = nil
-      @property_root = nil
-      @element_type = nil
-    end
-
-    def finalize(_mapper_class)
-      @finalized = true
-    end
-
-    def finalized?
-      @finalized
-    end
-
-    def field_set?
-      @field_set
-    end
-
-    def component_root(name)
-      @component_root = name
-    end
-
-    def property_root(name)
-      @property_root = name
-    end
-
-    def type(element_type)
-      unless %i[component property property_parameter
-                property_group].include?(element_type)
-        raise ArgumentError, "Invalid element type: #{element_type}"
-      end
-
-      @element_type = element_type
-    end
-
-    def map_value(to:, **options)
-      add_mapping(:value, to, type: :simple, **options)
-    end
-
-    def map_property(name, to:, type: :simple, **options)
-      add_mapping(name.downcase, to, type: type, **options)
-    end
-
-    def map_component(name, to:, **options)
-      add_mapping(name.downcase, to, type: :component, **options)
-    end
-
-    def map_field_set(count:, item_type:, item_options: {})
-      @field_set = {
-        count: count,
-        item_type: item_type,
-        options: item_options,
-      }
-    end
-
-    def map_field(index, to:, **options)
-      @mappings << FieldMappingRule.new(
-        index,
-        to: to,
-        type: @field_set[:item_type],
-        options: @field_set[:options].merge(options),
-      )
-    end
-
-    private
-
-    def add_mapping(name, to, **options)
-      @mappings << VobjectMappingRule.new(
-        name,
-        to: to,
-        type: options[:type],
-        structure: @structure_definitions[to],
-        options: options,
-      )
-    end
-  end
-
-  class VobjectMappingRule < Lutaml::Model::MappingRule
-    attr_reader :structure, :type, :options
-
-    def initialize(name, to:, type: :simple, structure: nil, options: {})
-      super(name, to: to)
-      @type = type
-      @structure = structure
-      @options = options
-    end
-
-    def deep_dup
-      self.class.new(
-        name.dup,
-        to: to.dup,
-        type: type.dup,
-        structure: structure&.dup,
-        options: options.dup,
-      )
-    end
-  end
-
-  class FieldMappingRule < VobjectMappingRule; end
-
-  class VobjectTransform < Lutaml::Model::Transform
-    def self.data_to_model(context, data, _format, _options = {})
-      new(context).data_to_model(data)
-    end
-
-    def self.model_to_data(context, model, _format, _options = {})
-      new(context).model_to_data(model)
-    end
-
-    def data_to_model(data)
-      mappings = context.mappings_for(:vobject)
-      instance = model_class.new
-
-      mappings.mappings.each do |mapping|
-        attribute = attributes[mapping.to]
-
-        value = if mapping.type == :component
-                  data[0][:properties][mapping.name]
-                elsif mapping.type == :structured
-                  handle_structured_value(data[0][:properties][mapping.name],
-                                          attribute)
-                else
-                  handle_property_value(data[0][:properties][mapping.name],
-                                        attribute, mapping)
-                end
-
-        if value
-          instance.public_send(:"#{mapping.to}=", value)
-        end
-      end
-
-      instance
-    end
-
-    def model_to_data(model)
-      mappings = context.mappings_for(:vobject)
-      result = {}
-
-      mappings.mappings.each do |mapping|
-        attribute = attributes[mapping.to]
-        value = model.send(mapping.to)
-
-        if value
-          result[mapping.name] =
-            format_property_value(value, attribute, mapping)
-        end
-      end
-
-      VobjectDocument.new([{ name: "VCARD", properties: result }])
-    end
-
-    private
-
-    def handle_property_value(data, attribute, mapping)
-      return nil unless data
-
-      if attribute.collection?
-        data.map { |entry| process_property_entry(entry, attribute, mapping) }
-      else
-        process_property_entry(data.first, attribute, mapping)
-      end
-    end
-
-    def process_property_entry(entry, attribute, mapping)
-      case mapping.name
-      when "tel"
-        create_vcard_tel(entry)
-      when "bday"
-        create_vcard_bday(entry)
-      else
-        attribute.type.from_vobject(entry[:value])
-      end
-    end
-
-    def create_vcard_tel(entry)
-      VcardTel.new(
-        value: entry[:value],
-        type: entry[:params]["TYPE"],
-        pref: entry[:params]["PREF"]&.to_i,
-      )
-    end
-
-    def create_vcard_bday(entry)
-      VcardBday.new(
-        value: VobjectPropertyValue.parse(entry[:value], "DATE-AND-OR-TIME"),
-      )
-    end
-
-    def handle_structured_value(data, attribute)
-      return nil unless data&.first&.dig(:value)
-
-      value_list = data.first[:value].split(";")
-
-      type_instance = attribute.type.new
-      attribute.type.mappings_for(:vobject).mappings.each do |mapping|
-        type_instance.public_send(:"#{mapping.to}=", value_list[mapping.name])
-      end
-
-      type_instance
-    end
-
-    def format_property_value(value, attribute, mapping)
-      if mapping.type == :structured
-        [{ value: format_structured_value(value, attribute) }]
-      elsif attribute.collection?
-        format_collection_value(value)
-      else
-        format_single_value(value)
-      end
-    end
-
-    def format_collection_value(value)
-      value.map do |v|
-        if v.is_a?(VcardTel)
-          format_tel_value(v)
-        else
-          { value: v.to_s }
-        end
-      end
-    end
-
-    def format_single_value(value)
-      if value.is_a?(VcardBday)
-        [{ value: value.value.to_s }]
-      elsif value.is_a?(VcardTel)
-        [format_tel_value(value)]
-      elsif value.respond_to?(:to_vobject)
-        [{ value: value.to_vobject }]
-      else
-        [{ value: value.to_s }]
-      end
-    end
-
-    def format_tel_value(tel)
-      params = { "TYPE" => tel.type, "PREF" => tel.pref }.compact
-      { value: tel.value, params: params }
-    end
-
-    def format_structured_value(value, attribute)
-      mappings = attribute.type.mappings_for(:vobject)
-      arr = Array.new(mappings.field_set[:count])
-
-      mappings.mappings.each do |mapping|
-        arr[mapping.name] = value.public_send(mapping.to)
-      end
-
-      arr.join(";")
-    end
-  end
-
-  module ElementType
-    COMPONENT = :component
-    PROPERTY = :property
-    PROPERTY_PARAMETER = :property_parameter
-    PROPERTY_GROUP = :property_group
-  end
-
-  module ValueType
-    PROPERTY_VALUE = :property_value
-    PARAMETER_VALUE = :parameter_value
-  end
-
   module VobjectValueType
     class Base < Lutaml::Model::Type::Value
       attr_accessor :element_type
+
+      # The vobject transform hands a value type the raw property text
+      # through from_vobject; these types keep it wrapped.
+      def self.from_vobject(value)
+        new(value)
+      end
 
       def initialize(value)
         super
@@ -638,13 +165,6 @@ module CustomVobjectAdapterSpec
     end
   end
 
-  Lutaml::Model::FormatRegistry.register(
-    :vobject,
-    mapping_class: VobjectMapping,
-    adapter_class: VobjectAdapter,
-    transformer: VobjectTransform,
-  )
-
   class VcardBday < Lutaml::Model::Serializable
     attribute :value, VobjectValueType::IsoDateAndOrTime
 
@@ -668,8 +188,8 @@ module CustomVobjectAdapterSpec
       type :property
       property_root "TEL"
 
-      map_property "TYPE", to: :type
-      map_property "PREF", to: :pref
+      map_parameter "TYPE", to: :type
+      map_parameter "PREF", to: :pref
       map_value to: :value
     end
   end
@@ -718,6 +238,88 @@ module CustomVobjectAdapterSpec
       map_property "EMAIL", to: :email
       map_property "ORG", to: :org
       map_property "BDAY", to: :bday
+    end
+  end
+
+  class VcardWithStringStructure < Lutaml::Model::Serializable
+    attribute :n, :string
+    attribute :custom, :string
+
+    vobject do
+      component_root "VCARD"
+      map_property "N", to: :n, type: :structured
+      map_property "X-STRUCTURED", to: :custom, type: :structured
+    end
+  end
+
+  class VcardWithDefaultEncoding < Lutaml::Model::Serializable
+    attribute :n, :string
+    attribute :adr, :string
+
+    vobject do
+      component_root "VCARD"
+      map_property "N", to: :n
+      map_property "ADR", to: :adr
+    end
+  end
+
+  class CardWithoutMapping < Lutaml::Model::Serializable
+    attribute :fn, :string
+  end
+
+  # ADR fields hold lists (RFC 6350 section 6.3.1): a collection
+  # attribute takes the comma-separated items of its field.
+  class VcardAddress < Lutaml::Model::Serializable
+    attribute :type, :string, collection: true
+    attribute :pobox, :string
+    attribute :extended, :string
+    attribute :street, :string, collection: true
+    attribute :locality, :string
+    attribute :region, :string
+    attribute :code, :string
+    attribute :country, :string
+
+    vobject do
+      type :property
+      property_root "ADR"
+
+      map_parameter "TYPE", to: :type
+      map_field_set count: 7, item_type: :list
+      map_field 0, to: :pobox
+      map_field 1, to: :extended
+      map_field 2, to: :street
+      map_field 3, to: :locality
+      map_field 4, to: :region
+      map_field 5, to: :code
+      map_field 6, to: :country
+    end
+  end
+
+  class VcardAlarm < Lutaml::Model::Serializable
+    attribute :action, :string
+    attribute :trigger, :string
+
+    vobject do
+      type :component
+      component_root "VALARM"
+
+      map_property "ACTION", to: :action
+      map_property "TRIGGER", to: :trigger
+    end
+  end
+
+  class VcardWithParts < Lutaml::Model::Serializable
+    attribute :note, :string
+    attribute :adr, VcardAddress
+    attribute :alarms, VcardAlarm, collection: true
+
+    vobject do
+      type :component
+      component_root "VCARD"
+
+      map_property "NOTE", to: :note
+      map_property "ADR", to: :adr, type: :structured
+      map_component "VALARM", to: :alarms
     end
   end
 
@@ -874,8 +476,6 @@ module CustomVobjectAdapterSpec
         expect(lang).not_to be_valid
       end
     end
-
-    # ... existing IsoDateAndOrTime tests ...
   end
 
   RSpec.describe VobjectValueType::IsoDateAndOrTime do
@@ -1054,6 +654,24 @@ module CustomVobjectAdapterSpec
 
         expect(output).to eq(expected)
       end
+
+      it "writes CRLF content lines through the built-in writer" do
+        expect(full_vcard.to_vobject)
+          .to eq(vobject_data.gsub("\n", "\r\n"))
+      end
+    end
+
+    describe ".to_vobject" do
+      it "writes repeated models as consecutive component blocks" do
+        data = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:J\r\nEND:VCARD\r\n"
+        card = described_class.from_vobject(data)
+
+        expect(described_class.to_vobject([card, card])).to eq(data * 2)
+      end
+
+      it "writes an empty batch as an empty string" do
+        expect(described_class.to_vobject([])).to eq("")
+      end
     end
 
     describe ".from_vobject" do
@@ -1092,6 +710,17 @@ module CustomVobjectAdapterSpec
         expect(card).to eq(full_vcard)
       end
 
+      it "reads every contact in a multi-contact file and round-trips it" do
+        data = "BEGIN:VCARD\r\nFN:A\r\nEND:VCARD\r\n" \
+               "BEGIN:VCARD\r\nFN:B\r\nEND:VCARD\r\n"
+        cards = described_class.from_vobject(data)
+
+        expect(cards).to be_an(Array)
+        expect(cards).to all(be_a(described_class))
+        expect(cards.map(&:fn)).to eq(%w[A B])
+        expect(described_class.to_vobject(cards)).to eq(data)
+      end
+
       it "parses ISO date-time BDAY correctly" do
         card = described_class.from_vobject(iso_date_time_vcard)
         expect(card.bday.value.to_s).to eq("19961022T140000Z")
@@ -1110,9 +739,347 @@ module CustomVobjectAdapterSpec
         expect(card.bday.value.type).to eq(:text)
       end
     end
+
+    describe "parameters" do
+      let(:data) do
+        "BEGIN:VCARD\r\n" \
+          "TEL;TYPE=work;PREF=1:tel:+1-555-555-5555\r\n" \
+          "END:VCARD\r\n"
+      end
+
+      it "reads map_parameter values cast to the attribute type" do
+        tel = described_class.from_vobject(data).tel.first
+
+        expect(tel.type).to eq("work")
+        expect(tel.pref).to eq(1)
+        expect(tel.value).to eq("tel:+1-555-555-5555")
+      end
+
+      it "writes them back" do
+        expect(described_class.from_vobject(data).to_vobject).to eq(data)
+      end
+    end
+
+    describe "text escaping" do
+      let(:data) do
+        "BEGIN:VCARD\r\n" \
+          "N:O\\;Brien;Pat\\, Jr.;;;\r\n" \
+          "ORG:Smith\\, Jones\\; and Co.\\nLondon\r\n" \
+          "END:VCARD\r\n"
+      end
+
+      it "unescapes text and structured fields" do
+        card = described_class.from_vobject(data)
+
+        expect(card.org).to eq("Smith, Jones; and Co.\nLondon")
+        expect(card.n.family).to eq("O;Brien")
+        expect(card.n.given).to eq("Pat, Jr.")
+        expect(card.n.additional).to eq("")
+      end
+
+      it "escapes them again on output" do
+        expect(described_class.from_vobject(data).to_vobject).to eq(data)
+      end
+    end
+
+    describe "structured ORG strings" do
+      it "preserves organization units and escaped commas on a round trip" do
+        data = "BEGIN:VCARD\r\n" \
+               "ORG:ABC\\, Inc.;North American Division;Marketing\r\n" \
+               "END:VCARD\r\n"
+
+        card = described_class.from_vobject(data)
+
+        expect(card.org).to eq("ABC, Inc.;North American Division;Marketing")
+        expect(card.to_vobject).to eq(data)
+      end
+
+      it "distinguishes literal semicolons from organization unit separators" do
+        data = "BEGIN:VCARD\r\n" \
+               "ORG:ABC\\; Inc.;Sales\\, Marketing;Path\\\\;\r\n" \
+               "END:VCARD\r\n"
+
+        expect(described_class.from_vobject(data).to_vobject).to eq(data)
+      end
+
+      it "writes organization units from a newly assigned string" do
+        card = described_class.new(org: "ABC, Inc.;Marketing;")
+
+        expect(card.to_vobject).to eq(
+          "BEGIN:VCARD\r\nORG:ABC\\, Inc.;Marketing;\r\nEND:VCARD\r\n",
+        )
+      end
+
+      it "retains escape distinctions when a parsed string is copied" do
+        data = "BEGIN:VCARD\r\nORG:ABC\\; Inc.;Marketing\r\nEND:VCARD\r\n"
+        original = described_class.from_vobject(data)
+        copy = described_class.new(org: original.org.dup)
+
+        expect(copy.to_vobject).to eq(data)
+      end
+
+      it "uses a replacement value and still escapes ordinary text properties" do
+        card = described_class.from_vobject(
+          "BEGIN:VCARD\r\nORG:ABC\\; Inc.;Marketing\r\nEND:VCARD\r\n",
+        )
+        card.org = "Other, Inc.;Sales"
+        card.fn = "Doe; Jane"
+
+        expect(card.to_vobject).to eq(
+          "BEGIN:VCARD\r\nFN:Doe\\; Jane\r\n" \
+          "ORG:Other\\, Inc.;Sales\r\nEND:VCARD\r\n",
+        )
+      end
+    end
   end
 
-  RSpec.describe VobjectMapping do
+  RSpec.describe VcardWithDefaultEncoding do
+    {
+      "N" => 'Doe\;Smith;Jane;;;',
+      "ADR" => ";;1 Main St,Unit 2;Springfield;;12345;",
+    }.each do |name, value|
+      it "preserves the field separators and escaping of #{name}" do
+        data = "BEGIN:VCARD\r\n#{name}:#{value}\r\nEND:VCARD\r\n"
+
+        expect(described_class.from_vobject(data).to_vobject).to eq(data)
+      end
+    end
+  end
+
+  RSpec.describe CardWithoutMapping do
+    it "rejects input when the model has no vobject component root" do
+      data = "BEGIN:VCARD\r\nFN:x\r\nEND:VCARD\r\n"
+
+      expect { described_class.from_vobject(data) }
+        .to raise_error(Lutaml::Model::InvalidFormatError,
+                        /declares no vobject component_root/)
+    end
+  end
+
+  RSpec.describe VcardWithStringStructure do
+    it "honors type: :structured for N and custom string properties" do
+      data = "BEGIN:VCARD\r\nN:Doe;John;;;\r\n" \
+             "X-STRUCTURED:one\\;two;three,four;;\r\nEND:VCARD\r\n"
+
+      card = described_class.from_vobject(data)
+
+      expect(card.n).to eq("Doe;John;;;")
+      expect(card.custom).to eq("one;two;three,four;;")
+      expect(card.to_vobject).to eq(data)
+    end
+
+    it "serializes an edited string instead of replaying the parsed value" do
+      card = described_class.from_vobject(
+        "BEGIN:VCARD\r\nN:Doe;John;;;\r\nEND:VCARD\r\n",
+      )
+      card.n.replace("Smith;Jane;;;")
+
+      expect(card.to_vobject).to eq(
+        "BEGIN:VCARD\r\nN:Smith;Jane;;;\r\nEND:VCARD\r\n",
+      )
+    end
+  end
+
+  class CalendarSyntax < Lutaml::Model::Serializable
+    attribute :rrule, :string
+    attribute :geo, :string
+    attribute :custom, :string
+
+    vobject do
+      component_root "VEVENT"
+      map_property "RRULE", to: :rrule
+      map_property "GEO", to: :geo
+      map_property "X-RR", to: :custom, type: :raw
+    end
+  end
+
+  class CardSyntax < Lutaml::Model::Serializable
+    attribute :url, :string
+    attribute :custom_uri, :uri
+    attribute :source, :string
+    attribute :geo, :string
+
+    vobject do
+      component_root "VCARD"
+      map_property "URL", to: :url
+      map_property "X-URI", to: :custom_uri
+      map_property "SOURCE", to: :source, type: :raw
+      map_property "GEO", to: :geo
+    end
+  end
+
+  RSpec.describe CalendarSyntax do
+    it "round-trips default recurrence and coordinate properties" do
+      data = "BEGIN:VEVENT\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE\r\n" \
+             "GEO:37.386013;-122.082932\r\nEND:VEVENT\r\n"
+
+      expect(described_class.from_vobject(data).to_vobject).to eq(data)
+    end
+
+    it "writes new raw strings without escaping recurrence syntax" do
+      model = described_class.new(custom: "FREQ=WEEKLY;BYDAY=MO,WE")
+
+      expect(model.to_vobject).to eq(
+        "BEGIN:VEVENT\r\nX-RR:FREQ=WEEKLY;BYDAY=MO,WE\r\nEND:VEVENT\r\n",
+      )
+    end
+  end
+
+  RSpec.describe CardSyntax do
+    it "round-trips URI attributes and vCard coordinates verbatim" do
+      data = "BEGIN:VCARD\r\nURL:http://example.com/a,b\r\n" \
+             "X-URI:http://example.com/c,d\r\n" \
+             "GEO:37.386013;-122.082932\r\nEND:VCARD\r\n"
+
+      expect(described_class.from_vobject(data).to_vobject).to eq(data)
+    end
+
+    it "does not decode text escapes in raw string attributes" do
+      data = "BEGIN:VCARD\r\nSOURCE:a\\,b;c\r\nEND:VCARD\r\n"
+      card = described_class.from_vobject(data)
+
+      expect(card.source).to eq('a\,b;c')
+      expect(card.to_vobject).to eq(data)
+    end
+  end
+
+  RSpec.describe Vcard, "property groups" do
+    it "preserves the group on a string property" do
+      data = "BEGIN:VCARD\r\nitem1.FN:Jane Doe\r\nEND:VCARD\r\n"
+
+      expect(described_class.from_vobject(data).to_vobject).to eq(data)
+    end
+
+    it "preserves independent groups on repeated property models" do
+      data = "BEGIN:VCARD\r\nitem1.TEL;TYPE=work:+1\r\n" \
+             "TEL;TYPE=home:+2\r\nItem3.TEL;TYPE=voice:+3\r\nEND:VCARD\r\n"
+      card = described_class.from_vobject(data)
+
+      expect(card.to_vobject).to eq(data)
+    end
+  end
+
+  class GroupedProperty < Lutaml::Model::Serializable
+    attribute :label, :string
+    attribute :value, :string
+
+    vobject do
+      type :property
+      property_root "X-PROP"
+      map_value to: :value
+      map_value to: :label, type: :property_group
+    end
+  end
+
+  class GroupedCard < Lutaml::Model::Serializable
+    attribute :property, GroupedProperty
+
+    vobject do
+      component_root "VCARD"
+      map_property "X-PROP", to: :property
+    end
+  end
+
+  RSpec.describe GroupedCard do
+    it "reads and writes an explicitly mapped group attribute" do
+      card = described_class.from_vobject(
+        "BEGIN:VCARD\r\nitem1.X-PROP:Example\r\nEND:VCARD\r\n",
+      )
+
+      expect(card.property.label).to eq("item1")
+      card.property.label = "item2"
+      expect(card.to_vobject).to eq(
+        "BEGIN:VCARD\r\nitem2.X-PROP:Example\r\nEND:VCARD\r\n",
+      )
+    end
+  end
+
+  RSpec.describe VcardWithParts do
+    let(:data) do
+      "BEGIN:VCARD\r\n" \
+        "NOTE:Hello\r\n" \
+        "ADR;TYPE=home,work:;;1 Main St,Unit 2;Springfield;;12345;\r\n" \
+        "BEGIN:VALARM\r\n" \
+        "ACTION:DISPLAY\r\n" \
+        "TRIGGER:-PT15M\r\n" \
+        "END:VALARM\r\n" \
+        "END:VCARD\r\n"
+    end
+
+    it "splits list fields and list parameters" do
+      adr = described_class.from_vobject(data).adr
+
+      expect(adr.type).to eq(%w[home work])
+      expect(adr.street).to eq(["1 Main St", "Unit 2"])
+      expect(adr.locality).to eq("Springfield")
+      expect(adr.code).to eq("12345")
+    end
+
+    it "reads nested components with map_component" do
+      alarm = described_class.from_vobject(data).alarms.first
+
+      expect(alarm.action).to eq("DISPLAY")
+      expect(alarm.trigger).to eq("-PT15M")
+    end
+
+    it "round-trips the component tree" do
+      expect(described_class.from_vobject(data).to_vobject).to eq(data)
+    end
+
+    it "hydrates one model from the component tree emitted by as_vobject" do
+      card = described_class.from_vobject(data)
+      tree = described_class.as_vobject(card)
+
+      expect(described_class.of_vobject(tree)).to eq(card)
+    end
+
+    it "still hydrates a batch of component trees" do
+      cards = [described_class.from_vobject(data), described_class.new(note: "Other")]
+      trees = described_class.as_vobject(cards)
+
+      expect(described_class.of_vobject(trees)).to eq(cards)
+    end
+
+    it "writes a batch in order while preserving nested components" do
+      cards = [described_class.from_vobject(data), described_class.new(note: "Other")]
+
+      expect(described_class.to_vobject(cards)).to eq(
+        "#{data}BEGIN:VCARD\r\nNOTE:Other\r\nEND:VCARD\r\n",
+      )
+    end
+
+    it "reads back a serialized batch while preserving nested components" do
+      cards = [described_class.from_vobject(data), described_class.new(note: "Other")]
+      serialized = described_class.to_vobject(cards)
+
+      expect(described_class.from_vobject(serialized)).to eq(cards)
+    end
+
+    it "hydrates every matching root in a parsed component list" do
+      other = "BEGIN:VCARD\r\nNOTE:Other\r\nEND:VCARD\r\n"
+      tree = Lutaml::Vobject::Parser.parse(
+        "#{data}BEGIN:VEVENT\r\nEND:VEVENT\r\n#{other}",
+      )
+
+      expect(described_class.of_vobject(tree)).to eq(
+        [described_class.from_vobject(data), described_class.from_vobject(other)],
+      )
+    end
+
+    it "selects the mapped root from a parsed component list" do
+      tree = Lutaml::Vobject::Parser.parse("BEGIN:VEVENT\r\nEND:VEVENT\r\n#{data}")
+
+      expect(described_class.of_vobject(tree).note).to eq("Hello")
+    end
+
+    it "returns the component tree from as_vobject" do
+      tree = described_class.as_vobject(described_class.from_vobject(data))
+
+      expect(tree).to eq(Lutaml::Vobject::Parser.parse(data))
+    end
+  end
+
+  RSpec.describe Lutaml::Vobject::Mapping do
     let(:mapping) { described_class.new }
 
     describe "#type" do
@@ -1160,6 +1127,11 @@ module CustomVobjectAdapterSpec
         expect(mappings[0].to).to eq(:first)
         expect(mappings[0].type).to eq(:list)
       end
+
+      it "requires map_field_set first" do
+        expect { mapping.map_field(0, to: :first) }
+          .to raise_error(ArgumentError, /map_field_set/)
+      end
     end
 
     describe "#map_property" do
@@ -1190,6 +1162,16 @@ module CustomVobjectAdapterSpec
       end
     end
 
+    describe "#map_parameter" do
+      it "adds a parameter mapping" do
+        mapping.map_parameter("TYPE", to: :type)
+        rule = mapping.mappings.first
+        expect(rule.name).to eq("type")
+        expect(rule.to).to eq(:type)
+        expect(rule).to be_parameter
+      end
+    end
+
     describe "#map_component" do
       it "adds a component mapping" do
         mapping.map_component("VCARD", to: :vcard)
@@ -1200,9 +1182,25 @@ module CustomVobjectAdapterSpec
         expect(mappings[0].type).to eq(:component)
       end
     end
+
+    describe "#deep_dup" do
+      it "keeps the roots, element type and field set" do
+        mapping.type(:property)
+        mapping.property_root("N")
+        mapping.map_field_set(count: 2, item_type: :list)
+        mapping.map_field(0, to: :family)
+
+        duped = mapping.deep_dup
+
+        expect(duped.element_type).to eq(:property)
+        expect(duped.property_root).to eq("N")
+        expect(duped.field_set).to eq(mapping.field_set)
+        expect(duped.mappings.map(&:to)).to eq([:family])
+      end
+    end
   end
 
-  RSpec.describe VobjectMappingRule do
+  RSpec.describe Lutaml::Vobject::MappingRule do
     let(:rule) do
       described_class.new("name", to: :name, type: :simple, structure: nil,
                                   options: {})
@@ -1232,7 +1230,7 @@ module CustomVobjectAdapterSpec
     end
   end
 
-  RSpec.describe FieldMappingRule do
+  RSpec.describe Lutaml::Vobject::FieldMappingRule do
     let(:rule) { described_class.new(0, to: :field, type: :list, options: {}) }
 
     describe "#initialize" do
@@ -1242,6 +1240,17 @@ module CustomVobjectAdapterSpec
         expect(rule.type).to eq(:list)
         expect(rule.options).to eq({})
       end
+    end
+  end
+
+  RSpec.describe Lutaml::Model::FormatRegistry do
+    it "registers :vobject with the built-in classes" do
+      expect(described_class.mappings_class_for(:vobject))
+        .to eq(Lutaml::Vobject::Mapping)
+      expect(described_class.adapter_class_for(:vobject))
+        .to eq(Lutaml::Vobject::Document)
+      expect(described_class.transformer_for(:vobject))
+        .to eq(Lutaml::Vobject::Transform)
     end
   end
 end

@@ -164,3 +164,22 @@ RSpec.describe "LML JSON transfer" do
     end
   end
 end
+
+RSpec.describe "LML documents in the YAML syntax (lutaml/lutaml#1442)" do
+  let(:document) do
+    Lutaml::Lml.parse_document(StringIO.new(<<~LML))
+      lml "1.0"
+      models Shop {
+        class Item {
+          attribute price, Float { cardinality 0..n }
+        }
+      }
+    LML
+  end
+
+  it "round-trips through to_yaml/from_yaml" do
+    again = Lutaml::Lml::Document.from_yaml(document.to_yaml)
+
+    expect(again.classes.map(&:name)).to eq(document.classes.map(&:name))
+  end
+end

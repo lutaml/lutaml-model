@@ -344,7 +344,8 @@ module Lutaml
         def of(format, doc, options = {})
           resolve_serialization_mapping_option(format, options)
 
-          if doc.is_a?(Array) && !array_passthrough_format?(format)
+          if doc.is_a?(Array) && !array_passthrough_format?(format) &&
+              !vobject_component_list?(format, doc)
             return doc.map { |item| send(:"of_#{format}", item) }
           end
 
@@ -368,6 +369,14 @@ module Lutaml
         # @param _register [Symbol] The register
         def validate_document(_format, _doc, _options, _register)
           # No-op by default; XML overrides via prepend
+        end
+
+        # A flat vObject component list is one document. A nested array
+        # (such as as_vobject applied to an array of models) is a batch.
+        def vobject_component_list?(format, doc)
+          format == :vobject && doc.all? do |entry|
+            entry.is_a?(::Hash) && entry.key?(:entries)
+          end
         end
 
         # Whether this format+model combination requires the parsed array

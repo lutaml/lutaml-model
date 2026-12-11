@@ -27,6 +27,7 @@ module Lutaml
           instance_collection: ::Lutaml::Lml::InstanceCollection,
           view_import: ::Lutaml::Lml::ViewImport,
           view_filter: ::Lutaml::Lml::ViewFilter,
+          grammar: ::Lutaml::Lml::GrammarDeclaration,
           mapping: ::Lutaml::Lml::Mapping,
           string_format: ::Lutaml::Lml::StringFormat,
           derived_field: ::Lutaml::Lml::DerivedField,
@@ -46,7 +47,7 @@ module Lutaml
         document package class enum data_type diagram view_import view_filter
         attribute association operation constraint value cardinality mapping
         string_format derived_field namespace serialization_mapping
-        instance instance_collection
+        instance instance_collection grammar
       ].freeze
 
       MEMBER_KEY_MAP = {
@@ -65,6 +66,7 @@ module Lutaml
         member_fields: :member_field,
         namespaces: :namespace,
         serialization_mappings: :serialization_mapping,
+        grammars: :grammar,
         instances: :instance,
       }.freeze
 
@@ -154,6 +156,7 @@ module Lutaml
         expand_declared_members(model, hash)
         normalize_namespace_declaration(hash)
         normalize_serialization_mapping(hash)
+        normalize_grammar_declaration(hash)
         expand_instances_collection_name(hash)
         expand_nested_members(model, hash)
         apply_collection_members(model, hash)
@@ -216,6 +219,27 @@ module Lutaml
         ns = hash[:namespaces] or return
         Array(ns.delete(:members)).each do |pair|
           pair.each { |key, value| ns[key] = unquote(value) }
+        end
+      end
+
+      # Grammar-declaration bodies arrive as keyword-line members
+      # ({name: "source", value: …} — the data processor's attribute
+      # shape); flatten them onto the declaration hash so the typed
+      # model fields receive them. Repeated `rule` lines accumulate.
+      def normalize_grammar_declaration(hash)
+        grammar = hash[:grammars] or return
+        Array(grammar.delete(:attributes)).each do |line|
+          key = line[:name].to_s.to_sym
+          value = unquote(line[:value])
+          existing = grammar[key]
+          grammar[key] =
+            if existing.nil?
+              value
+            elsif existing.is_a?(::Array)
+              existing + [value]
+            else
+              [existing, value]
+            end
         end
       end
 
