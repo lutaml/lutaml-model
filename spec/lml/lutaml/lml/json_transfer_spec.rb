@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require_relative "../../support/lml_property_support"
+require_relative "../../support/lml_transfer_support"
 
 # JSON transfer of LML documents (lutaml-lml#100, slice 1): document, class,
 # enum, attribute, package, mapping-block and instance nodes. Interleaving
@@ -9,36 +10,10 @@ require_relative "../../support/lml_property_support"
 # are not asserted here.
 RSpec.describe "LML JSON transfer" do
   include LmlDocumentGenerator
-
-  # Defaults the model materialises on load; a rendering may omit them.
-  let(:defaults) do
-    { "visibility" => "public", "literal" => false, "is_derived" => false,
-      "is_static" => false, "is_read_only" => false, "is_abstract" => false,
-      "keyword" => "enumeration", "mixed_content" => false }
-  end
+  include LmlTransferSupport
 
   def parse(source)
     Lutaml::Lml.parse_document(source)
-  end
-
-  def graph(document)
-    strip(document.to_hash)
-  end
-
-  # Only model defaults (and nil, which a rendering omits) are dropped;
-  # literal payloads such as `value => []` or `{}` are compared as is.
-  def strip(node)
-    case node
-    when Hash
-      node.each_with_object({}) do |(key, value), result|
-        next if defaults[key] == value || value.nil?
-
-        # JSON has no symbols: a parsed map literal's symbol keys read back as strings.
-        result[key.to_s] = strip(value)
-      end
-    when Array then node.map { |item| strip(item) }
-    else node
-    end
   end
 
   def transfer(document)
@@ -76,6 +51,10 @@ RSpec.describe "LML JSON transfer" do
     end
     let(:document) { parse(source) }
     let(:json) { Yeptris::JSON.load(document.to_json) }
+
+    it "renders the declared LML version" do
+      expect(json["lml_version"]).to eq("1.0")
+    end
 
     it "renders every node kind as JSON keys" do
       names = json.values_at("classes", "enums", "packages").flatten.map { |n| n["name"] }
