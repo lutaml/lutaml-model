@@ -42,6 +42,8 @@ module Lutaml
         map "name", to: :name
         map "is_abstract", to: :is_abstract
         map "definition", to: :definition
+        map "comments", to: :comments
+        map "parent_class", to: :parent_class
         map "modifier", to: :modifier
         map "stereotype", to: :stereotype
         map "visibility", to: :visibility
