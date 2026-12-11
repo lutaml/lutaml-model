@@ -1,0 +1,12 @@
+BEGIN:VCARD
+VERSION:3.0
+FN:Jane Q. Public\, Esq.
+N:Public\, Jr.;Jane;Quinn\;Q;Ms.;Esq.\, MBA
+ORG:Example\; Inc.;Research\, Development
+NOTE:Line one\nLine two with a comma\, a semicolon\; and a backslash \\ end
+ .
+NOTE:This note is deliberately long so that it must be folded across severa
+ l content lines, as RFC 2425 section 5.8.1 requires lines longer than 75 o
+ ctets to be folded.
+ADR;TYPE=HOME:;;123 Main Street\, Apt 4;Any Town;CA;91921-1234;U.S.A.
+END:VCARD

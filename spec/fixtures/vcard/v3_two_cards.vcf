@@ -1,0 +1,12 @@
+BEGIN:VCARD
+VERSION:3.0
+FN:First Person
+N:Person;First;;;
+TEL;TYPE=CELL:+1-555-0101
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+FN:Second Person
+N:Person;Second;;;
+EMAIL;TYPE=INTERNET:second@example.com
+END:VCARD

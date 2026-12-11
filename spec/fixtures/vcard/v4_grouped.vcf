@@ -1,0 +1,9 @@
+BEGIN:VCARD
+VERSION:4.0
+FN:Grouped Four
+N:Four;Grouped;;;
+item1.EMAIL;PREF=1:grouped.four@example.com
+item1.X-LABEL:Primary
+item2.TEL;VALUE=uri;TYPE="voice,work":tel:+1-555-0102
+item2.X-LABEL:Desk
+END:VCARD
