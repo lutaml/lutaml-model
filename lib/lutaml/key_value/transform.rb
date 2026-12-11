@@ -205,9 +205,8 @@ module Lutaml
         building = (Thread.current[:kv_group_plan_building] ||= {})
         return building[key] if building.key?(key)
 
-        # Shared children may have completed earlier in this session.
-        # Reuse them before commit, keeping them private until the
-        # outermost build succeeds just like the in-progress rows.
+        # Shared descendants must compile only once per session, even
+        # before the outermost build can safely publish their plans.
         session = (Thread.current[:kv_group_plan_session] ||= {})
         return session[key] if session.key?(key)
 

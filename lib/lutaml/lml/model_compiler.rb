@@ -129,6 +129,36 @@ module Lutaml
         apply_xml_mappings
         apply_key_value_mappings
         register_string_formats(doc)
+        bind_grammar_lenses(doc)
+      end
+
+      # Rung 6: a `grammar` block compiles into a bound lens — the
+      # format the document declares becomes available on every
+      # compiled class (lutaml/lutaml#1437).
+      def bind_grammar_lenses(doc)
+        Array(doc.grammars).each do |declaration|
+          source = declaration.source.to_s
+          if source.empty?
+            raise ::Lutaml::Lml::ValidationError.new(
+              "grammar '#{declaration.name}' declares no source " \
+              "(inline rules arrive with lutaml/lutaml#1440)",
+            )
+          end
+
+          GrammarLens.bind(
+            declaration.name.to_s.to_sym,
+            grammar: resolve_grammar_source(doc, source),
+            entry: declaration.root.to_s,
+            put: declaration.put_templates,
+          )
+        end
+      end
+
+      # A grammar source is relative to the declaring document.
+      def resolve_grammar_source(doc, source)
+        base = doc.source_path ? File.dirname(doc.source_path) : Dir.pwd
+        path = File.expand_path(source, base)
+        File.exist?(path) ? path : source
       end
 
       def resolve_forward_references
@@ -160,6 +190,7 @@ module Lutaml
         end
 
         compiled_klass = Class.new(Lutaml::Model::Serializable) do
+          desc def_obj.definition if def_obj.definition
           immediate.each do |attr_name, _raw, type, options|
             attribute attr_name, type, options
           end
@@ -204,6 +235,7 @@ module Lutaml
       def build_options(attr)
         declared = declared_attribute_options(attr)
         options = {}
+        options[:desc] = attr.definition if attr.definition
         card = attr.cardinality
         unless card
           # LML attributes without an explicit cardinality are optional (0..1)
