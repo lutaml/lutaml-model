@@ -3,11 +3,11 @@
 A serialization format whose input is a *grammar*, not a data structure:
 identifier strings, query languages, DSLs — text that is parsed, not
 decoded. lutaml-model supports registering these as first-class formats
-through the same `FormatRegistry` extension point as xml/json/yaml; the
-parse side is implemented by a grammar engine (the reference
-implementation is https://github.com/parsanol/parsanol-ruby[Parsanol]'s
-`Parsanol::PARG::Lutaml.register`, which consumes a compiled PARG
-artifact plus its bindings).
+through the same `FormatRegistry` extension point as xml/json/yaml.
+Two entry points: `Lutaml::Lml::GrammarLens` for models declared in LML
+(below), and https://github.com/parsanol/parsanol-ruby[Parsanol]'s
+`Parsanol::PARG::Lutaml.register` for hand-written Ruby model classes.
+Both consume a compiled PARG artifact plus its bindings.
 
 == The contract
 
@@ -19,7 +19,52 @@ A grammar-backed format needs three things:
 * a *model class* — a regular `Serializable` with attributes; no
   hand-written `from_h`/`to_h` anywhere
 
-== Reference implementation (Parsanol)
+== Grammar lenses in LML
+
+When the model is declared in LML, bind the grammar as a lens: the
+model's classes gain `from_<format>` through the framework's own
+materialization, nested collections become typed instances, and every
+other lens (xml, yaml, json, toml) applies to the result unchanged.
+
+[source,ruby]
+----
+require "lutaml/lml"
+
+classes = Lutaml::Lml.compile(<<~LML)
+  lml "1.0"
+  models Ini {
+    class Setting {
+      attribute key, String { cardinality 1 }
+      attribute value, String { cardinality 0..1 }
+    }
+    class IniFile {
+      attribute settings, Setting { cardinality 0..n }
+    }
+  }
+LML
+
+Lutaml::Lml::GrammarLens.bind(:ini, grammar: "ini.parg", entry: "main")
+
+doc = classes["IniFile"].from_ini("[core]\nname = x\n")
+doc.to_yaml # the existing lenses apply to the result
+----
+
+`grammar:` accepts a compiled artifact (`.json`, or `.pargc` when the
+packed sibling is present) or PARG source text; `entry:` names the
+grammar entry. Leaves the grammar does not cast stay source text —
+typing happens once, in the model's materialization.
+
+`GrammarLens.canonical_json(values)` is the RFC 8785 canonical form of
+a value tree; its sha256 is the cross-runtime identity checksum every
+runtime of the same grammar must reproduce.
+
+The reverse direction (`to_<format>`: model → text under the same
+grammar) is tracked in
+https://github.com/lutaml/lutaml/issues/1440[lutaml/lutaml#1440]; until
+it lands, `to_<format>` on a grammar lens raises
+`WriterUnavailableError`.
+
+== Engine-side registration (Parsanol, hand-written model classes)
 
 [source,ruby]
 ----
@@ -66,4 +111,7 @@ rather than the consumer.
 == See also
 
 * parsanol-ruby `docs/pg-language-guide.md` — the PARG language
-* `Parsanol::PARG::Lutaml.register` — the bridge (reference implementation)
+* `Lutaml::Lml::GrammarLens` — the lens for LML-declared models
+  (`spec/lml/lutaml/lml/grammar_lens_spec.rb` is the end-to-end
+  reference, laws included)
+* `Parsanol::PARG::Lutaml.register` — the engine-side bridge

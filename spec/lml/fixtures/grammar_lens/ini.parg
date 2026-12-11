@@ -1,0 +1,40 @@
+## INI with bindings: the grammar lens's first consumer (rung 6,
+## lutaml/lutaml#1437). Sections and settings bind into separate
+## collections: the binding layer groups one level deep (a nested
+## sections[].settings[] path is refused), so section membership is
+## not carried by the attribute map. Keys keep internal spaces but
+## never a trailing one.
+grammar IniBound version "1.0.0" edition 2 {
+  crlf = %x0D %x0A
+  lf = %x0A
+  ws = *( %x20 / %x09 )
+  nl = crlf / lf
+  blank = ( ws nl ) as blank
+  comment = ( ws comment_mark *( %x20-10FFFF ) [ nl ] ) as comment
+  comment_mark = %x3B / %x23
+  section = ( ws %x5B ws ( 1*name_char ) as name ws %x5D ws [ nl ] ) as section
+  setting = ( ws key ws [ setting_tail ] [ nl ] ) as setting
+  setting_tail = ( ( %x3D / %x3A ) ws *( %x20-10FFFF ) as value )
+  key = ( 1*key_char *( %x20 1*key_char ) ) as key
+  name_char = %x20-22 / %x24-39 / %x3C / %x3E-5A / %x5C / %x5E-10FFFF
+  key_char = %x21-22 / %x24-39 / %x3C / %x3E-5A / %x5C / %x5E-10FFFF
+  ini = *( blank / comment / section / setting )
+
+  bindings ini {
+    name  -> sections[].name (string)
+    key   -> settings[].key (string)
+    value -> settings[].value (string)
+  }
+
+  entry main: ini
+
+  test main {
+    example "[core]\nname = x\n[extra]\ndebug = true\n" {
+      sections: [ { name: "core" }, { name: "extra" } ]
+      settings: [ { key: "name", value: "x" }, { key: "debug", value: "true" } ]
+    }
+    accept "key = value"
+    reject "=novalue"
+    reject "[unclosed"
+  }
+}
