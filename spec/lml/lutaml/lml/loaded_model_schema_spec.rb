@@ -50,10 +50,41 @@ RSpec.describe Lutaml::Lml::LoadedModel do
 
   %i[to_yaml_schema to_json_schema].each do |method|
     describe "##{method}" do
-      it "names the candidates when the root is ambiguous" do
-        expect { loaded.public_send(method) }.to raise_error(
-          ArgumentError, "Specify a schema root; candidates: Concept, RelatedConcept"
-        )
+      it "defaults to the only class that is not referenced by another class" do
+        schema = YAML.safe_load(loaded.public_send(method))
+
+        expect(schema["$ref"]).to eq("#/$defs/Concept")
+        expect(schema["$defs"].keys).to contain_exactly("Concept", "RelatedConcept")
+      end
+
+      context "with a referenced enum" do
+        let(:lml) do
+          <<~LML
+            class Concept {
+              color: Color
+            }
+            enum Color {
+              red
+            }
+          LML
+        end
+
+        it "defaults to the class and includes the enum definition" do
+          schema = YAML.safe_load(loaded.public_send(method))
+
+          expect(schema["$ref"]).to eq("#/$defs/Concept")
+          expect(schema["$defs"].keys).to contain_exactly("Concept", "Color")
+        end
+      end
+
+      context "with multiple top-level classes" do
+        let(:lml) { "#{super()}\nclass Other {\n  id: String\n}\n" }
+
+        it "names only the top-level candidates" do
+          expect { loaded.public_send(method) }.to raise_error(
+            ArgumentError, "Specify a schema root; candidates: Concept, Other"
+          )
+        end
       end
 
       it "rejects an unknown root with the available candidates" do

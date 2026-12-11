@@ -25,17 +25,29 @@ module Lutaml
       private
 
       def schema_root(root)
-        if root.nil?
-          return classes.values.first if classes.size == 1
-
-          raise ArgumentError,
-                "Specify a schema root; candidates: #{classes.keys.join(', ')}"
-        end
+        return default_schema_root if root.nil?
 
         classes.fetch(root.to_s) do
           raise ArgumentError,
                 "Unknown schema root #{root.inspect}; candidates: #{classes.keys.join(', ')}"
         end
+      end
+
+      def default_schema_root
+        referenced = classes.values.flat_map do |klass|
+          klass.attributes.values.map(&:type).reject { |type| type == klass }
+        end
+        candidates = classes.keys - classes.select { |_, klass| referenced.include?(klass) }.keys
+        return classes.fetch(candidates.first) if candidates.size == 1
+
+        if candidates.empty?
+          available = classes.empty? ? "(none)" : classes.keys.join(", ")
+          raise ArgumentError,
+                "Specify a schema root; no top-level classes (loaded classes: #{available})"
+        end
+
+        raise ArgumentError,
+              "Specify a schema root; candidates: #{candidates.join(', ')}"
       end
     end
   end
