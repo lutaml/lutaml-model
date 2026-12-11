@@ -13,11 +13,13 @@ module Lutaml
       class ClassLoader
         DEFAULT_NAMESPACE = "GeneratedModels"
 
-        def self.load(output, registry_generator: RegistryGenerator)
-          new(output, registry_generator).load
+        class UnknownClassError < ArgumentError; end
+
+        def self.load(output, registry_generator: RegistryGenerator, behaviors: {})
+          new(output, registry_generator, behaviors: behaviors).load
         end
 
-        def initialize(output, registry_generator)
+        def initialize(output, registry_generator, behaviors: {})
           # ClassLoader needs a module to host the registry constant
           # (so `register_all` has a home). If the caller wanted
           # unwrapped class files, we still force a registry module —
@@ -30,6 +32,7 @@ module Lutaml
             source_module_namespace: output.module_namespace,
           )
           @registry_generator = registry_generator
+          @behaviors = behaviors
         end
 
         def load
@@ -37,11 +40,26 @@ module Lutaml
             FileWriter.write(@output, dir,
                              registry_generator: @registry_generator)
             require File.join(dir, "#{registry_basename}_registry")
-            call_register_all
+            result = call_register_all
+            prepend_behaviors
+            result
           end
         end
 
         private
+
+        def prepend_behaviors
+          @behaviors.each do |name, modules|
+            unless @output.models.any? { |entry| entry.name == name.to_s }
+              raise UnknownClassError, "Unknown generated class: #{name}"
+            end
+
+            namespace = @output.source_module_namespace
+            scope = namespace ? Object.const_get(namespace) : Object
+            klass = scope.const_get(name.to_s, false)
+            Array(modules).each { |behavior| klass.prepend(behavior) }
+          end
+        end
 
         def registry_basename
           @output.module_namespace.split("::").last.downcase
