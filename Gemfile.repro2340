@@ -1,0 +1,16 @@
+# frozen_string_literal: true
+
+# Scratch reproduction Gemfile for the #2340 lane-audit repro.
+# The leptris pin comes from LEPTRIS_PIN (defaults to 1.9.465.0).
+source "https://rubygems.org"
+
+gem "lutaml-model", path: File.expand_path(__dir__)
+gem "moxml", "~> 0.6.1"
+gem "nokogiri"
+gem "leptris", ENV.fetch("LEPTRIS_PIN", "1.9.465.0")
+gem "rspec"
+gem "liquid"
+gem "canon"
+gem "base64"
+gem "bigdecimal"
+gem "ostruct"
