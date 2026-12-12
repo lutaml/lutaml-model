@@ -163,6 +163,33 @@ RSpec.describe Lutaml::Lml::GrammarLens do
       expect { doc.to_ini_bad_template }
         .to raise_error(described_class::MissingTemplateError, /no_such_field/)
     end
+
+    it "renders false captures as 'false' and preserves GetPut for Boolean attributes" do
+      classes = Lutaml::Lml.compile(StringIO.new(<<~LML))
+        lml "1.0"
+        models IniBool {
+          class IniFile {
+            attribute settings, Setting { cardinality 0..n }
+          }
+          class Setting {
+            attribute key, String { cardinality 1 }
+            attribute value, Boolean { cardinality 0..1 }
+          }
+        }
+        grammar ini_bool {
+          source "#{File.join(GRAMMAR_LENS_FIXTURES, 'ini.parg')}"
+          root main
+          rule setting -> Setting
+          put settings "{key} = {value}\\n"
+        }
+      LML
+      doc = classes["IniFile"].from_ini_bool("debug = true\nflag = false\n")
+      rendered = doc.to_ini_bool
+      again = classes["IniFile"].from_ini_bool(rendered)
+
+      expect(rendered).to eq("debug = true\nflag = false\n")
+      expect(again.settings.map { |s| [s.key, s.value] }).to eq([["debug", true], ["flag", false]])
+    end
   end
 
   describe "registration guards" do

@@ -243,7 +243,10 @@ module Lutaml
       end
 
       # {field} interpolates the item's bound capture; a nil capture
-      # renders empty, a field the captures do not carry raises.
+      # renders empty, a field the captures do not carry raises. `false`
+      # renders "false" — the Rust writer's contract (#906): `||` would
+      # fall through a false capture to the symbol key and then render
+      # empty, breaking GetPut for boolean fields.
       def interpolate(template, fields)
         template.gsub(/\{(\w+)\}/) do
           name = Regexp.last_match(1)
@@ -253,7 +256,7 @@ module Lutaml
                   "field '#{name}'"
           end
 
-          found = fields[name] || fields[name.to_sym]
+          found = fields.fetch(name) { fields[name.to_sym] }
           found.nil? ? "" : found.to_s
         end
       end
