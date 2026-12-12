@@ -1,0 +1,6 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "lutaml/cli"
+
+exit(Lutaml::CLI.start(Lutaml::CLI.normalize_boot_args(ARGV)) || 0)

@@ -1,0 +1,57 @@
+= The lutaml command-line interface
+
+The `lutaml` executable ships with the lutaml gem and is the single
+command-line root for the lutaml family (lutaml/lutaml#1573). The root
+owns global behavior only — help, version, and the LML bundle commands
+that live in this gem — while domain subcommands are contributed by
+their family gems through a registration seam.
+
+== Global commands
+
+[source,console]
+----
+$ lutaml --help          # command list (bare `lutaml` behaves the same)
+$ lutaml version         # prints "lutaml <version>"
+$ lutaml lml --help      # LML bundle commands
+----
+
+== LML bundle commands
+
+The `lutaml lml` command wraps the LML bundle CLI in this gem (the same
+entry point the `lutaml-lml` executable exposes):
+
+[source,console]
+----
+$ lutaml lml export MySchema::Root --require schema.rb -o bundle.json
+$ lutaml lml verify bundle.json
+$ lutaml lml import bundle.json --namespace MySchema
+----
+
+Import materializes classes in the current process; it does not generate
+Ruby source files.
+
+== Family subcommands
+
+Family gems contribute Thor subcommand classes through the registration
+seam. The root attempts each family require at start, tolerantly:
+
+[source,console]
+----
+$ lutaml uml --help        # when the lutaml-uml gem is in the bundle
+----
+
+When a family gem is absent, its command answers with an install hint
+instead of a `LoadError`:
+
+[source,console]
+----
+$ lutaml uml --help
+The 'uml' commands live in the lutaml-uml gem, which is not installed. Add it to your bundle and rerun.
+----
+
+== Bin-name policy
+
+Only the `lutaml` gem installs an executable named `lutaml`. Family gems
+contribute subcommand classes (via `Lutaml::CLI.register_subcommand`) and
+ship their own distinctly named executables, so the `lutaml` name on PATH
+has exactly one owner.
