@@ -16,6 +16,11 @@ module Lutaml
       # every named rule is unmatched there (see apply_xml_mapping).
       EMPTY_CHILD_NAMES = Set.new.freeze
 
+      # The exact-claim set of a mapping with no XML mapping (a
+      # non-Serialize custom model): nothing is claimed exactly, so the
+      # #1212 lenient parent-form match is never blocked.
+      EMPTY_EXACT_CLAIMS = {}.freeze
+
       # Fiber-local pool of the per-element rule visit lists (see
       # rule_visit_list): one Array per nesting level, none allocated
       # per element.
@@ -1486,6 +1491,41 @@ _effective_register)
         nil
       end
 
+      # Per-(mapping, register, default_namespace) cache entry of exact
+      # URI-qualified element claims for #1588 disjointness.
+      ExactClaimEntry = Struct.new(:version, :default_ns, :register, :claims)
+
+      def plain_element_exact_claim_names(session)
+        mapping = session.options[:mappings] || session.xml_mapping
+        return EMPTY_EXACT_CLAIMS if mapping.nil?
+
+        register = session.register
+        default_ns = session.options[:default_namespace] || mapping.namespace_uri
+        cache = (@plain_exact_claim_cache ||= {}.compare_by_identity)
+        cached = cache[mapping]
+        version = mapping.rule_records_version
+        return cached.claims if cached && cached.version == version &&
+          cached.default_ns == default_ns && cached.register == register
+
+        claims = {}
+        model_class = session.instance.class
+        mapping.mappings(register).each do |rule|
+          next if rule.attribute? || rule.name.nil? || rule.when_attribute?
+
+          attr = attribute_for_rule_static(model_class, rule, register)
+          opts = rule.static_namespace_option ||
+            (default_ns.nil? ? {} : { default_namespace: default_ns })
+          resolve_rule_names_with_type(rule, attr, opts, register,
+                                       attr&.type(register)).each do |name|
+            claims[name] = true if name.include?(":")
+          end
+        end
+        entry = ExactClaimEntry.new(version, default_ns, register,
+                                    claims.freeze)
+        cache[mapping] = entry
+        claims
+      end
+
       def value_for_rule(session, rule, options, cached_attr = nil,
                          extra_rule_names = nil)
         doc = session.doc
@@ -1650,13 +1690,24 @@ _effective_register)
           # namespace (XSD: an element's namespace is its declaring
           # schema's), even when the rule's spelling follows the
           # referenced type's namespace unit (b:Limit-type rules spell
-          # the type's target namespace). Accept the parent-bound
+          # the type's target namespace). Accept the declaring model's
           # spelling by (URI, local) so XmlCompiler-derived children
           # parse identically on every lane (#1212).
+          #
+          # #1588: an imported rule keeps its own declaring model's
+          # namespace (rule.default_namespace), never adopting the
+          # importing container's; and when a plain sibling rule already
+          # claims (declaring_uri, local) exactly, this fallback yields
+          # so same-local-name siblings across namespaces stay disjoint.
+          # when_attribute siblings are exempt so a discriminator's
+          # exact claim never blocks its plain complement (#88).
           if child_uri && child.unprefixed_name == rule_name_str
-            parent_ns_class = session.xml_mapping&.namespace_class
-            parent_uri = parent_ns_class&.uri
-            next true if parent_uri && child_uri == parent_uri
+            declaring_uri = rule.default_namespace ||
+              session.xml_mapping&.namespace_class&.uri
+            next true if declaring_uri && child_uri == declaring_uri &&
+              !plain_element_exact_claim_names(session).key?(
+                "#{declaring_uri}:#{rule_name_str}",
+              )
           end
           # Match by prefix AND local name to avoid matching unrelated elements
           # with the same namespace prefix (e.g., xsd:attributeGroup should not
