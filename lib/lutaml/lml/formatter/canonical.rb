@@ -122,7 +122,10 @@ module Lutaml
       end
 
       # A `grammar` block: the declared lens, rendered from its typed
-      # fields (rung 6, lutaml/lutaml#1437).
+      # fields (rung 6, lutaml/lutaml#1437). The `put` lines are the
+      # block's emission side (lutaml/lutaml#1440): the canonical form
+      # carries them verbatim, as the `rule` lines, or a document would
+      # lose its writer on the round trip.
       def render_grammars(doc)
         Array(doc.grammars).each do |grammar|
           top do
@@ -130,6 +133,7 @@ module Lutaml
               line("source #{quote_always(grammar.source)}") unless grammar.source.to_s.empty?
               line("root #{quote_scalar(grammar.root)}") unless grammar.root.to_s.empty?
               Array(grammar.rule).each { |entry| line("rule #{entry}") }
+              Array(grammar.put).each { |entry| line("put #{entry}") }
             end
           end
         end

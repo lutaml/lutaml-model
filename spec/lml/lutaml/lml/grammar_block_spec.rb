@@ -45,6 +45,16 @@ RSpec.describe "the grammar block" do
       again = parse_lml_source(text)
       expect(again.grammars.first.rule_bindings).to eq(doc.grammars.first.rule_bindings)
     end
+
+    it "carries the block's put templates through the canonical form" do
+      doc = parse_lml_source(File.read(INI_BLOCK_PATH))
+      text = Lutaml::Formatter::Canonical.new(doc).render
+      again = parse_lml_source(text)
+
+      expect(text).to include('put sections "[{name}]\n"')
+      expect(text).to include('put settings "{key} = {value}\n"')
+      expect(again.grammars.first.put_templates).to eq(doc.grammars.first.put_templates)
+    end
   end
 
   describe "the compiled lens" do
