@@ -108,15 +108,18 @@ module Lutaml
         def ensure_utf8(value)
           case value
           when String
-            # The encode-with-options forces a fresh copy per value even
-            # when the string is already valid UTF-8 — the overwhelming
-            # case on parsed documents. Scan instead: no allocation on
-            # the happy path; encode still runs for genuinely invalid
-            # input.
-            return value if value.encoding == Encoding::UTF_8 && value.valid_encoding?
+            # Keep UTF-8 strings (including invalid/lone-surrogate sequences)
+            # untouched and transcode other encodings only when lossless:
+            # silent byte-stripping via invalid:/undef: :replace truncates
+            # binary strings and drops lone surrogates on `.new` (#1592).
+            return value if value.encoding == Encoding::UTF_8
 
-            value.encode("UTF-8", invalid: :replace, undef: :replace,
-                                  replace: "")
+            begin
+              value.encode(Encoding::UTF_8)
+            rescue Encoding::UndefinedConversionError,
+                   Encoding::InvalidByteSequenceError
+              value
+            end
           when Array
             value.map { |v| ensure_utf8(v) }
           when ::Hash

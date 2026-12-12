@@ -25,6 +25,13 @@ module Lutaml
         # where JSON.generate honors it.
         NATIVE_DUMP_OPTIONS = %i[pretty indent].freeze
 
+        # Yeptris::JSON.dump serializes non-finite Floats as these JSON
+        # string tokens where stdlib JSON.generate raises
+        # JSON::GeneratorError (RFC 8259). Checking the emitted string
+        # keeps the common path allocation-free and defers to super only
+        # when one of these markers or invalid UTF-8 appears (#1592).
+        NON_FINITE_MARKERS = ['"NaN"', '"Infinity"', '"-Infinity"'].freeze
+
         def self.parse(json, _options = {})
           require_engine
           ::Yeptris::JSON.load(json)
@@ -46,13 +53,20 @@ module Lutaml
           return super if (options.keys - NATIVE_DUMP_OPTIONS).any?
 
           raw = args.first || {}
-          if raw[:pretty]
-            ::Yeptris::JSON.dump(attributes_to_serialize,
-                                 pretty: true,
-                                 indent: raw[:indent] || "  ")
-          else
-            ::Yeptris::JSON.dump(attributes_to_serialize)
+          output = if raw[:pretty]
+                     ::Yeptris::JSON.dump(attributes_to_serialize,
+                                          pretty: true,
+                                          indent: raw[:indent] || "  ")
+                   else
+                     ::Yeptris::JSON.dump(attributes_to_serialize)
+                   end
+
+          if !output.valid_encoding? ||
+              NON_FINITE_MARKERS.any? { |marker| output.include?(marker) }
+            return super
           end
+
+          output
         end
 
         # The engine gate for the generation lane: true where yeptris
