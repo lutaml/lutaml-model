@@ -106,6 +106,23 @@ RSpec.describe Lutaml::Lml::GrammarLens do
       expect(json).to eq(INI_CANONICAL_JSON)
       expect(Digest::SHA256.hexdigest(json)).to eq(INI_CANONICAL_SHA256)
     end
+
+    it "delegates to the engine's canonicalizer when the doors are loaded" do
+      skip "the parsanol extension lacks the canonical doors" unless described_class.engine_canonical?
+
+      expect(described_class.engine_canonical?).to be(true)
+      # The float spellings where Ruby's JSON.generate diverges from
+      # RFC 8785 — the engine door is the reference the other runtimes
+      # reproduce (rs#924).
+      expect(described_class.canonical_json(big: 1e20))
+        .to eq('{"big":100000000000000000000}')
+      expect(described_class.canonical_json(tiny: 1e-7))
+        .to eq('{"tiny":1e-7}')
+      expect(described_class.canonical_json(zero: -0.0))
+        .to eq('{"zero":0}')
+      expect(described_class.canonical_sha256(INI_LENS.values(INI_INPUT)))
+        .to eq(INI_CANONICAL_SHA256)
+    end
   end
 
   describe "the PutGet law through the existing lenses" do
