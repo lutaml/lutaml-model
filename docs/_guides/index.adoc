@@ -30,6 +30,7 @@ Task-oriented guides for accomplishing specific goals with Lutaml::Model.
 
 == Model architecture and integration
 
+* link:../cli[The lutaml CLI] - The lutaml executable: global commands, LML bundle commands, family subcommand seam
 * link:../type-registers-contexts[Type Registers and Contexts] - Multi-version class trees, derived contexts, and model substitution
 * link:../gem-integration[Integrating lutaml-model in a Gem] - Dependency contract, adapter deferral, cross-adapter testing
 
