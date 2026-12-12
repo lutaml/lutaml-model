@@ -673,6 +673,9 @@ child_mappings)
       end
 
       def kv_finalize_frame(frame)
+        return kv_finalize_frame_through_new(frame) if
+          model_class.constructs_through_custom_new?
+
         instance = model_class.allocate_for_walk(frame.register)
         values = frame.slots
         i = 0
@@ -688,6 +691,10 @@ child_mappings)
         end
         kv_apply_absent(frame, instance)
         frame.children&.each do |child|
+          # A custom-new constructor may have sealed the child; navigation
+          # metadata is not writable on a sealed object.
+          next if child.frozen?
+
           child.lutaml_parent = instance
           child.lutaml_root ||= instance.lutaml_root || instance
         end
@@ -704,6 +711,55 @@ child_mappings)
             merged = existing.is_a?(::Hash) ? existing.merge(extras) : extras
             instance.public_send(:"#{target}=", merged)
           end
+        end
+        instance
+      end
+
+      # lutaml/lutaml#1596: a class-defined self.new is consumer
+      # construction contract (projection, normalization, sealing,
+      # canonicalization). The allocate path runs no constructor, and a
+      # constructor run before the rows' values exist would see an empty
+      # object (a sealing new would then freeze against the walk's
+      # setter writes) — so an override class constructs through its own
+      # new only once the frame holds every mapped value. Defaults and
+      # using-default marks are the constructor's own semantics; the
+      # unmapped extras merge into the attrs before construction for the
+      # same freeze reason.
+      def kv_finalize_frame_through_new(frame)
+        attrs = {}
+        values = frame.slots
+        i = 0
+        frame.rows.each do |row|
+          v = values[i]
+          i += 1
+          next if v.equal?(MISSING) || row[2] == :unmapped
+
+          attrs[row[1].name] = v
+        end
+        if frame.unmapped
+          target, claimed = frame.unmapped
+          extras = nil
+          frame.doc.each do |key, value|
+            next if claimed.key?(key.to_s)
+
+            (extras ||= {})[key] = value
+          end
+          attrs[target.to_sym] = extras if extras
+        end
+        attrs[:lutaml_register] = frame.register if frame.register
+        # Keyword call: consumer overrides are the idiomatic
+        # self.new(**kwargs) — a positional Hash would raise against
+        # them — and the framework's initialize converts keywords back
+        # to its attrs Hash when the override delegates through super.
+        instance = model_class.new(**attrs)
+        frame.children&.each do |child|
+          # A sealing constructor freezes its instance; navigation
+          # metadata (lutaml_parent/lutaml_root) is not writable on a
+          # sealed object, so a frozen child opts out of the wiring.
+          next if child.frozen?
+
+          child.lutaml_parent = instance
+          child.lutaml_root ||= instance.lutaml_root || instance
         end
         instance
       end
