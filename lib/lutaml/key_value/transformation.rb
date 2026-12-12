@@ -1291,14 +1291,28 @@ child_mappings, options)
         # This allows custom type subclasses to override to_json, to_yaml, etc.
         if rule.attribute_type.is_a?(Class) && rule.attribute_type < Lutaml::Model::Type::Value
           type = rule.attribute_type
+          # A stored Value wrapper (a custom Hash type whose parse left an
+          # instance of the type itself) unrolls to its payload first —
+          # double-wrapping it re-casts the wrapper (FreeFormHash's
+          # cast-side unwrap, mirrored on the emit side).
+          value = value.value if value.instance_of?(type)
           # Structured data stored on a builtin-scalar-declared
           # attribute (the #1114 tolerance) emits verbatim — wrapping
           # it stringifies (to_s of the hash) and destroys it on the
           # round trip. Custom subclasses with a registered serializer
-          # keep their shaping contract.
+          # keep their shaping contract, and a Hash-type override's own
+          # class-level serialize does too (a subclass's copy-on-emit);
+          # the builtin Hash's is identity on a ::Hash. Non-Hash custom
+          # types keep their to_<format> contract (the #1394 structured
+          # fragments).
           if value.is_a?(::Hash) &&
               !::Lutaml::Model::Type::Value
                   .format_type_serializer_for(format, type)&.fetch(:to, nil)
+            if type <= ::Lutaml::Model::Type::Hash &&
+                type.method(:serialize).owner != ::Lutaml::Model::Type::Hash
+              return type.serialize(value)
+            end
+
             return value
           end
 
