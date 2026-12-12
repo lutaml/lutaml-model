@@ -252,12 +252,23 @@ model_class: nil)
             if plan[:identity_type] && !value.is_a?(::Lutaml::Model::Serialize) && !value.is_a?(::Hash) && !value.is_a?(::Array)
               return value
             end
+
             # Structured data stored on a builtin-scalar-declared
             # attribute (the #1114 parse tolerance) emits verbatim; a
-            # registered custom serializer keeps its shaping contract.
+            # registered custom serializer keeps its shaping contract,
+            # and so does a Hash-type override's own class-level
+            # serialize (a subclass's copy-on-emit); the builtin Hash's
+            # is identity on a ::Hash. Non-Hash custom types keep their
+            # to_<format> contract (the #1394 structured fragments).
             if value.is_a?(::Hash) &&
                 !::Lutaml::Model::Type::Value
                     .format_type_serializer_for(format, rule.attribute_type)&.fetch(:to, nil)
+              type = rule.attribute_type
+              if type <= ::Lutaml::Model::Type::Hash &&
+                  type.method(:serialize).owner != ::Lutaml::Model::Type::Hash
+                return type.serialize(value)
+              end
+
               return value
             end
             if (to_fn = plan[:to_fn])
