@@ -951,10 +951,14 @@ module Lutaml
                                  blank_form)
             return unless unqualified_row?(rule)
 
-            # The rule's own form: :unqualified always spells bare
-            # (determine_element_namespace priority 3), whatever the
-            # parent's form declares.
-            return :unqualified if rule.form == :unqualified
+            # The rule's own form: :unqualified is the NO-namespace
+            # form (determine_element_namespace priority 3), whatever
+            # the parent's form declares — :blank, so the writer opts
+            # the element out of an in-scope default xmlns
+            # (lutaml-model#1398). The :unqualified spelling stays for
+            # the form derived from an explicit elementFormDefault,
+            # which the walk spells bare WITHOUT the opt-out.
+            return :blank if rule.form == :unqualified
 
             own_uri = own_ns.is_a?(::Hash) ? own_ns[:exact] : nil
             if own_uri
