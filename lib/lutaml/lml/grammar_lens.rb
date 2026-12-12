@@ -95,12 +95,38 @@ module Lutaml
           )
         end
 
-        # RFC 8785 (JCS) canonical JSON of a value tree: object keys
-        # sorted at every depth, no whitespace. Exact for text- and
-        # integer-valued trees; float spelling follows Ruby until the
-        # shared cross-runtime canonicalizer lands (parsanol-rs#906).
+        # RFC 8785 (JCS) canonical JSON of a value tree. The engine's
+        # canonicalizer (parsanol 1.8.4's Magnus doors, rs#924) is the
+        # reference — exact UTF-16 key order and ECMAScript float
+        # spelling — and the pure-Ruby sort is the fallback for an
+        # extension without the doors (exact for text- and integer-
+        # valued trees; floats follow Ruby there).
         def canonical_json(value)
-          JSON.generate(sort_keys(value))
+          if engine_canonical?
+            ::Parsanol::PARG.canonical_json(value)
+          else
+            JSON.generate(sort_keys(value))
+          end
+        end
+
+        def canonical_sha256(value)
+          if engine_canonical?
+            ::Parsanol::PARG.canonical_sha256(value)
+          else
+            require "digest"
+            Digest::SHA256.hexdigest(canonical_json(value))
+          end
+        end
+
+        # Whether the loaded parsanol extension carries the canonical
+        # doors. Memoized: the extension loads once.
+        def engine_canonical?
+          return @engine_canonical unless @engine_canonical.nil?
+
+          @engine_canonical = !defined?(::Parsanol::PARG.canonical_available?).nil? &&
+            ::Parsanol::PARG.canonical_available?
+        rescue ::NameError
+          @engine_canonical = false
         end
 
         private
