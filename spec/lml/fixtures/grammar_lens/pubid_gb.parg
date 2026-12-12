@@ -1,0 +1,66 @@
+## Chinese standard identifiers (GB) — the PubId fleet's first grammar
+## declared as an LML lens (rung 6, lutaml/lutaml#1440). The rules and
+## the bindings are pubid-grammar's grammars/gb.parg (PubidGb 0.1.0,
+## edition 2), line for line. The entry is named `main`, as the INI
+## fixture's is; the test block replays the fleet's own cases and adds
+## the flavor's real-world ones.
+##
+##   {PUBLISHER_CODE} {NUMBER}[.{PART}][-{YEAR}]
+##
+## publisher_code carries the series and the mandate category together
+## ("GB", "GB/T", "GBn", "T/GZAEPI"). The year separator is an ASCII
+## dash or the Chinese typographic em-dash. Every capture stays a
+## string: a number keeps its leading zeros ("T/GZAEPI 001-2018").
+grammar PubidGbBound version "0.1.0" edition 2 {
+  ## The order is load-bearing (PEG takes the first branch that
+  ## matches): the social-group form, then the confidential GBn series
+  ## (lowercase n is part of the code), then the general 1-3-letter code.
+  publisher_code = (("T/" 1*upper_digit) / ("GBn" ["/T" / "/Z"]) / (1*3upper ["/T" / "/Z"])) as publisher_code
+  ## Exactly one space separates the publisher code from the number.
+  ## The flavor's "(all parts)" suffix parses but binds no capture: the
+  ## fleet strips that wrapper before the grammar sees it.
+  identifier = publisher_code space (1*digit) as number [("." (1*digit) as part)] [(dash (4digit) as year)] [(" (" all_parts_text ")")]
+  all_parts_text = "all parts"
+  upper = %x41-5A
+  upper_digit = %x41-5A / %x30-39
+  dash = "-" / "—"
+  space = " "
+  digit = %x30-39
+
+  bindings identifier {
+    publisher_code -> publisher_code (string)
+    number -> number (string)
+    part -> part (string)
+    year -> year (string)
+  }
+
+  entry main: identifier
+
+  test main {
+    # the fleet grammar's own cases (pubid-grammar, corpora/gb)
+    example "GB/T 19001-2016" { publisher_code: "GB/T" number: "19001" year: "2016" }
+    example "GB 4943" { publisher_code: "GB" number: "4943" }
+    # the flavor's real-world corpus (pubid: spec/fixtures/gb,
+    # spec/pubid/gb/identifier_spec.rb)
+    example "GB/T 1.1" { publisher_code: "GB/T" number: "1" part: "1" }
+    example "GB/T 1.1-2020" { publisher_code: "GB/T" number: "1" part: "1" year: "2020" }
+    example "GB/T 20223-2006" { publisher_code: "GB/T" number: "20223" year: "2006" }
+    example "GB/T 5606.1-2004" { publisher_code: "GB/T" number: "5606" part: "1" year: "2004" }
+    example "GB 1234-2010" { publisher_code: "GB" number: "1234" year: "2010" }
+    example "GB/Z 123-2008" { publisher_code: "GB/Z" number: "123" year: "2008" }
+    example "GBn 123-1990" { publisher_code: "GBn" number: "123" year: "1990" }
+    example "GBn/T 123-1990" { publisher_code: "GBn/T" number: "123" year: "1990" }
+    example "JB/T 13368-2018" { publisher_code: "JB/T" number: "13368" year: "2018" }
+    example "HB/Z 12-2010" { publisher_code: "HB/Z" number: "12" year: "2010" }
+    # the em-dash year separator of Chinese typography: the capture is
+    # the year, never the separator
+    example "T/GZAEPI 001—2018" { publisher_code: "T/GZAEPI" number: "001" year: "2018" }
+    accept "GB/T 5606 (all parts)"
+    reject "nonsense"
+    reject "GB"
+    reject "GB/T"
+    reject "GB/-2010"
+    reject "GB/T -2006"
+    reject "/foo 1-2020"
+  }
+}

@@ -76,11 +76,141 @@ formatter renders the block back, and the validator (LML-V11) refuses
 a rule bound to an undefined class, a duplicate grammar name, and a
 grammar without a source.
 
-The reverse direction (`to_<format>`: model → text under the same
-grammar) is tracked in
-https://github.com/lutaml/lutaml/issues/1440[lutaml/lutaml#1440]; until
-it lands, `to_<format>` on a grammar lens raises
+== The reverse direction: `put` templates
+
+`to_<format>` renders the model back under the same grammar. The block
+declares its emission side, one template per attribute:
+
+[source,lml]
+----
+grammar ini {
+  source "ini.parg"
+  root   main
+  rule   section -> Section
+  rule   setting -> Setting
+  put sections "[{name}]\n"
+  put settings "{key} = {value}\n"
+}
+----
+
+The writer renders the model's value map (the framework's own
+`to_hash`) through the templates, in attribute order:
+
+* an array renders its template once per item, interpolating the item's
+  attributes;
+* a nested map renders once, interpolating its fields;
+* a scalar renders once and reads its own value as `{value}`.
+
+An absent value emits nothing, so an optional component carries its own
+separator. Two guards keep the writer from inventing a document: a
+non-empty value without a template raises `MissingTemplateError`, and
+so does a template naming a field the captures do not carry. A block
+with no `put` line has no writer: `to_<format>` raises
 `WriterUnavailableError`.
+
+GetPut holds — serialize, parse again, the same model. That is a
+statement about the model, not the bytes: the output is the canonical
+form, and comment preservation is the complement rung (v2). The
+canonical LML formatter carries the `put` lines, so the declaration
+itself survives its own round trip.
+
+== A real PubId grammar: GB identifiers
+
+A PubId flavor migrates onto the declaration unchanged. The first is
+GB, the Chinese standard identifiers (`GB/T 19001-2016`): the fixture
+pair `spec/lml/fixtures/grammar_lens/pubid_gb.{parg,lml}` carries
+pubid-grammar's `grammars/gb.parg` rule for rule and binding for
+binding, with the entry named `main`.
+
+The grammar's bindings map the identifier's components onto flat
+attributes:
+
+[source]
+----
+grammar PubidGbBound version "0.1.0" edition 2 {
+  publisher_code = (("T/" 1*upper_digit) / ("GBn" ["/T" / "/Z"]) / (1*3upper ["/T" / "/Z"])) as publisher_code
+  identifier = publisher_code space (1*digit) as number [("." (1*digit) as part)] [(dash (4digit) as year)] [(" (" all_parts_text ")")]
+  # ... the helper rules: all_parts_text, upper, upper_digit, dash, space, digit
+
+  bindings identifier {
+    publisher_code -> publisher_code (string)
+    number -> number (string)
+    part -> part (string)
+    year -> year (string)
+  }
+
+  entry main: identifier
+}
+----
+
+The model is flat, and so is the emission:
+
+[source,lml]
+----
+lml "1.0"
+models PubidGb {
+  class GbIdentifier {
+    attribute publisher_code, String { cardinality 1 }
+    attribute number, String { cardinality 1 }
+    attribute part, String { cardinality 0..1 }
+    attribute year, String { cardinality 0..1 }
+  }
+}
+grammar pubid_gb {
+  source "pubid_gb.parg"
+  root main
+  rule identifier -> GbIdentifier
+  put publisher_code "{value} "
+  put number "{value}"
+  put part ".{value}"
+  put year "-{value}"
+}
+----
+
+The flavor's renderer composes the printed form as the publisher code,
+a space, the number, then `.` and the part when there is one, then `-`
+and the year when there is one. The templates say the same thing: each
+optional attribute carries its own separator, and the attributes are
+declared in the printed order because the writer emits in attribute
+order.
+
+[source,ruby]
+----
+require "digest"
+require "lutaml/lml"
+
+classes = File.open("pubid_gb.lml") { |file| Lutaml::Lml.compile(file) }
+identifier = classes["GbIdentifier"]
+
+doc = identifier.from_pubid_gb("GB/T 5606.1-2004")
+doc.publisher_code # => "GB/T"
+doc.number         # => "5606"
+doc.part           # => "1"
+doc.year           # => "2004"
+doc.to_pubid_gb    # => "GB/T 5606.1-2004"
+
+# The writer renders the canonical form: the em-dash year separator of
+# Chinese typography renders as the ASCII dash, and a number keeps its
+# leading zeros (the grammar casts strings).
+identifier.from_pubid_gb("T/GZAEPI 001—2018").to_pubid_gb # => "T/GZAEPI 001-2018"
+identifier.from_pubid_gb("T/GZAEPI 001-2018").number       # => "001"
+
+# The canonical identity of the model, the same as that of the bound map.
+json = Lutaml::Lml::GrammarLens.canonical_json(doc.to_hash)
+# => '{"number":"5606","part":"1","publisher_code":"GB/T","year":"2004"}'
+Digest::SHA256.hexdigest(json)
+# => "74c36ef70460425619ff27d6493b00b352d588615e99d8a9261f691c0dde0f5a"
+----
+
+Text the grammar rejects (`"GB/T"`, `"GB/T -2006"`) raises
+`Lutaml::Model::InvalidFormatError`, and the existing lenses apply to
+the result: xml, yaml, json and toml all round-trip the model.
+
+The laws are specs over real identifiers — the fleet corpus's own cases
+and the flavor's fixtures:
+`spec/lml/lutaml/lml/pubid_grammar_block_spec.rb` pins the bound maps,
+the grammar's embedded test suite, the canonical JSON and sha256,
+GetPut, PutGet through the four lenses, and the rejections.
 
 == Engine-side registration (Parsanol, hand-written model classes)
 
@@ -132,4 +262,6 @@ rather than the consumer.
 * `Lutaml::Lml::GrammarLens` — the lens for LML-declared models
   (`spec/lml/lutaml/lml/grammar_lens_spec.rb` is the end-to-end
   reference, laws included)
+* `spec/lml/lutaml/lml/pubid_grammar_block_spec.rb` — the same laws on
+  a real PubId grammar declared by a `grammar` block
 * `Parsanol::PARG::Lutaml.register` — the engine-side bridge
