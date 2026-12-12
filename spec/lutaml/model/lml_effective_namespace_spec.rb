@@ -27,21 +27,18 @@ RSpec.describe "LML effective XML namespaces" do
     klass.mappings_for(:xml).namespace_uri
   end
 
-  # name => namespace URI ("" for none), as Ruby really serializes the sample.
-  # Pinned to the :nokogiri lane: its emission is driven by the same
-  # MappingRule.resolve_namespace answers the projector states. The default
-  # plan lane currently drops a rule-level `form: :unqualified` element into
-  # the parent's default namespace (a pre-existing lane divergence tracked
-  # outside this chain), so only the resolver-driven lane is canonical here.
+  # name => namespace URI ("" for none), as Ruby really serializes the
+  # sample on the ambient (default plan) lane. lutaml-model#1398: the
+  # plan lane used to drop a rule-level `form: :unqualified` element
+  # into the parent's default namespace (and a :blank row under a
+  # prefixed parent kept the prefix) — the lane now converges with the
+  # interpretive walk, so the serializer that answers here is the one
+  # every consumer gets.
   def serialized(klass)
-    saved = Lutaml::Model::Config.xml_adapter_type
-    Lutaml::Model::Config.xml_adapter_type = :nokogiri
     root = Nokogiri::XML(fx::SAMPLES.fetch(klass).call.to_xml).root
     elements = root.element_children.to_h { |e| [e.name, e.namespace&.href.to_s] }
     attributes = root.attribute_nodes.to_h { |a| [a.name, a.namespace&.href.to_s] }
     [elements, attributes]
-  ensure
-    Lutaml::Model::Config.xml_adapter_type = saved
   end
 
   # The namespace URI a projected rule claims, given the owning model's namespace.

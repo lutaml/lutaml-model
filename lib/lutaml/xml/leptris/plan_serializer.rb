@@ -1297,12 +1297,20 @@ module Lutaml
             end
           end
 
-          # The ns form a row is spelled through: a :blank row follows
-          # the enclosing namespace's form — the root's prefix format
-          # under a prefix-preserved instance, the default-namespace
-          # format (with the xmlns="" opt-out) otherwise.
-          def spelled_form(form, inherited_ns, plan)
-            form == :blank ? (inherited_ns || plan[:tree][:ns]) : form
+          # The ns form a row is spelled through: a :blank row spells
+          # bare (see below); every other form is its own spelling.
+          def spelled_form(form, _inherited_ns, _plan)
+            return form unless form == :blank
+
+            # A :blank row is in NO namespace — it spells bare, never
+            # through the enclosing prefix (lutaml-model#1398): under a
+            # prefixed parent the old form re-derived the hoisted
+            # prefix, binding the element to the parent's URI; the
+            # qualify! opt-out (xmlns="") then applies exactly when a
+            # default namespace is in scope, as the interpretive writer
+            # spells it. (inherited_ns/plan stay parameters of the
+            # contract: the bare spelling is what the blank form means.)
+            :none
           end
 
           # Applies the blank-namespace rule (BlankScope) to a freshly
