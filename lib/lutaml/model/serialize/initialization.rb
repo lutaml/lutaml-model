@@ -555,6 +555,18 @@ module Lutaml
             instance_method(:initialize).owner != Lutaml::Model::Serialize::Builder
         end
 
+        # True when the class overrides self.new itself (a singleton new
+        # is consumer construction contract — projection, sealing,
+        # canonicalization — and the compiled walk's allocate bypasses
+        # it). Class#new's owner is Class; a class-defined self.new has
+        # the class as its owner. Custom-initialize classes are excluded
+        # here: constructs_through_initialize? already routes them
+        # through the seeded constructor.
+        def constructs_through_custom_new?
+          @constructs_through_custom_new ||=
+            !constructs_through_initialize? && method(:new).owner != Class
+        end
+
         def allocate_for_deserialization(register = nil)
           register_id = extract_register_id(register)
           # Deferred imports (symbol-form import_model_attributes) must
